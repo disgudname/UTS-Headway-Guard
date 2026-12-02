@@ -52,6 +52,13 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-02 · [home] · Prod ETA runs 11-12 08:30 .. 12-02 12:30 read through (170 runs, prod still v2148): NEW Orange Stadium Garage miss since 11-30. No code changed
+- **11-12..11-23: clean.** Weekdays without Purple 0.0-2.9% outside the 17:00/17:30 runs; on target 80-91% vs TransLoc 40-60%. Weekends and Night Pilot fine. Breaches are the known ones: Orange [08] early at Madison @ Preston 17:40 (still every weekday, 11-23 17:00 hit 11.7%), Gold [10] early at the Chapel 19:45 (11-16, 11-24), lot shuttles on game days.
+- **Tue 11-24 (8 PM early end, Thanksgiving):** 5-23% late in the afternoon; buses left timestops early ahead of the early finish. Holiday, not the engine. No service 11-26..11-29.
+- **NEW since Mon 11-30, every weekday run: every Orange Line (route 53) daytime bus reaches Stadium Rd @ Stadium Garage ~40 min (a full lap) before our ETA**, and the scorer sees it go off route up to ~140 m near JPA @ Valley Rd right after leaving the Scott Stadium timestop (7-18 suspects a day vs 0-2 before). Orange daytime on-target fell from ~85% to ~75%; it alone puts the 12:30 runs at 5.5-6.8% (2.4-3.9% without it). TransLoc's route-53 stop list is unchanged (Scott Stadium -> Stadium Garage 25 s) and no service notice is up. Looks like a routing change at Stadium Rd (closure/detour?) that started after the break. **Not diagnosed: ask the user what Orange is doing there, then pull a prod vehicle log.**
+- 11-30 / 12-01 17:00: Orange and Silver 5-8 min slow (bus-slow side, safe), JPA corridor; may be the same thing.
+- **Purple after the Fontaine hold (v2147/v2148):** weekday late share 8.9% (11-02..11-12) -> 8.7% (to 11-23) -> 8.3% (since 11-30). Smaller than the ~1 pt hoped for, but not worse; leave it on.
+
 ### 2026-11-20 · [home] · GTA VI launch (Thu 11-19) vs ridership: no visible effect. No code changed
 - Pulled ridership 11-04..11-19 (`scripts/ridership_pull.py`). Thu 11-19 regular routes 12,496 boardings vs 11,610-12,872 on the other non-Halloween Thursdays since 10-01; 06-09 AM, evening and Wed-night (midnight launch) Night Pilot all in their usual range. Thu night after 00:51 was not in TransLoc yet when checked.
 
