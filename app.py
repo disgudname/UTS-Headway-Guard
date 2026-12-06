@@ -12665,6 +12665,7 @@ async def _transloc_arrivals(
     *,
     show_directions: bool = False,
     direction_names: Optional[Dict[str, str]] = None,
+    direction_routes: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Tuple[str, float]], Optional[str]]:
     """Fetch TransLoc arrivals for one or more stop IDs, as a flat list of
     (route_desc, seconds_until_arrival), plus the raw TransLoc stop name (from
@@ -12692,7 +12693,10 @@ async def _transloc_arrivals(
     if isinstance(data, list):
         for entry in data:
             route_desc = _simplify_route_name((entry.get("RouteDescription") or "Bus").strip().rstrip("."))
-            if show_directions:
+            if show_directions and (
+                not direction_routes
+                or route_desc.lower() in {r.strip().lower() for r in direction_routes}
+            ):
                 route_desc = _sign_route_with_direction(
                     route_desc,
                     entry.get("RouteID") if entry.get("RouteID") is not None else entry.get("RouteId"),
@@ -13109,6 +13113,7 @@ async def _mixed_route_labels(
             transloc_ids, base_url,
             show_directions=bool(entry.get("show_directions")),
             direction_names=names if isinstance(names, dict) else {},
+            direction_routes=entry.get("direction_routes") or None,
         ),
         _cat_arrivals(cat_ids),
     )
@@ -18959,6 +18964,14 @@ async def upsert_feed_code(request: Request):
     cap_headline = str(body.get("cap_headline", previous.get("cap_headline") or "")).strip()
     if cap_headline:
         codes[code]["cap_headline"] = cap_headline
+    # Only these routes get a direction (blank = all). NGPG: Gold Line only; Silver Line
+    # ends its route at the garage, so a direction means nothing there.
+    raw_routes = body.get("direction_routes", previous.get("direction_routes") or [])
+    if isinstance(raw_routes, str):
+        raw_routes = raw_routes.split(",")
+    direction_routes = [str(r).strip() for r in raw_routes if str(r).strip()] if isinstance(raw_routes, list) else []
+    if direction_routes:
+        codes[code]["direction_routes"] = direction_routes
     if show_directions:
         codes[code]["show_directions"] = True
     if direction_names:

@@ -91,3 +91,20 @@ def test_novanex_widths_match_the_photos():
     # Measured on the NGPG sign 2026-12-06: "Gold>Brcks" is 79 dots, a line is 96.
     assert abs(app_module._novanex_text_dots("Gold>Brcks") - 79) <= 2
     assert app_module._sanitize_signage_lines("Welcome to\r\nthe North\n") == "Welcome to\nthe North"
+
+
+def test_direction_routes_limits_which_routes_get_a_direction():
+    payload = [
+        {"RouteDescription": "Gold Line", "RouteId": 57, "RouteStopId": 824, "Times": [{"Seconds": 60}]},
+        {"RouteDescription": "Silver Line", "RouteId": 60, "RouteStopId": 900, "Times": [{"Seconds": 120}]},
+    ]
+
+    async def fake_get(*args, **kwargs):
+        return payload
+
+    with patch.object(app_module, "_proxy_transloc_get", fake_get), \
+         patch.object(app_module, "_next_destination_label", return_value="Barracks"):
+        out, _ = asyncio.run(_transloc_arrivals(
+            ["16"], None, show_directions=True, direction_routes=["Gold Line"]
+        ))
+    assert out == [("Gold>Barracks", 60.0), ("Silver Line", 120.0)]

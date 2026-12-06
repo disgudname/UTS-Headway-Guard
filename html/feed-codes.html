@@ -51,7 +51,8 @@
     <strong>Sign directions:</strong> tick it to show which way each UVATransit bus is going,
     as <code>Gold&gt;Barracks</code> (the next landmark ahead, from
     <a href="/route-destinations">Route Destinations</a>). Rename a landmark for this code
-    only with <code>Hereford=Grounds</code> (comma-separate several).
+    only with <code>Hereford=Grounds</code> (comma-separate several). List route names
+    (e.g. <code>Gold Line</code>) to give only those routes a direction; blank means every route.
     <strong>CAP headline:</strong> the OnAlert sign shows <code>headline: description</code>.
     Left blank, both carry the full arrivals text (shown twice). Set a short label that fills
     exactly two lines of the sign so the arrivals start on a fresh page.
@@ -138,6 +139,12 @@
       dirNames.value = Object.entries(entry.direction_names || {}).map(([a, b]) => a + '=' + b).join(', ');
       dirTd.appendChild(dirLabel);
       dirTd.appendChild(dirNames);
+      const dirRoutes = document.createElement('input');
+      dirRoutes.type = 'text';
+      dirRoutes.placeholder = 'Only these routes (blank = all), e.g. Gold Line';
+      dirRoutes.value = (entry.direction_routes || []).join(', ');
+      dirRoutes.style.marginTop = '4px';
+      dirTd.appendChild(dirRoutes);
       const headlineInput = document.createElement('input');
       headlineInput.type = 'text';
       headlineInput.placeholder = 'CAP headline (blank = full text)';
@@ -168,6 +175,7 @@
       saveBtn.onclick = () => saveCode(code, stopIdInput.value.trim(), nameInput.value.trim(), {
         show_directions: dirCheck.checked,
         direction_names: dirNames.value.trim(),
+        direction_routes: dirRoutes.value.trim(),
         cap_headline: headlineInput.value.trim(),
       });
       const deleteBtn = document.createElement('button');
