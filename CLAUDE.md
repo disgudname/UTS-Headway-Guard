@@ -737,6 +737,12 @@ A couple of CAT's own location abbreviations are spelled out for riders (`BRSC`/
 where it's appended to a route abbreviation with no space — see
 `_CAT_DESTINATION_EXPANSIONS_COMPACT`).
 
+A code can also show which way each UTS bus is going ("Sign directions" at `/feed-codes`,
+`show_directions` + `direction_names` in the entry): CAP/RSS label an arrival `Gold>Barracks`
+(route name minus " Line", then the next `/route-destinations` landmark ahead, via
+`_sign_route_with_direction`), with per-code renames like `Hereford=Grounds`. Used at NGPG, where
+Gold Line passes the garage the same way in both directions.
+
 **UI editor:** `/feed-codes` (dispatcher auth required)
 
 ### Countdown Sign (`/countdown`)

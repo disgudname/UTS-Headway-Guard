@@ -1,0 +1,51 @@
+import asyncio
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import app as app_module  # noqa: E402
+from app import _group_arrivals, _sign_route_with_direction, _transloc_arrivals  # noqa: E402
+
+
+def test_group_arrivals_keeps_soonest_times_across_stops():
+    # NGPG: stop 16's Gold Line times arrive first in the list, stop 26's sooner bus after.
+    labels, first = _group_arrivals(
+        [("Gold Line", 881), ("Gold Line", 1806), ("Gold Line", 543), ("Gold Line", 1437)],
+        max_per_route=2,
+    )
+    assert labels["Gold Line"] == ["10min", "15min"]
+    assert first["Gold Line"] == 543
+
+
+def test_sign_route_with_direction():
+    with patch.object(app_module, "_next_destination_label", return_value="Hereford"):
+        assert _sign_route_with_direction("Gold Line", 57, 834, {"Hereford": "Grounds"}) == "Gold>Grounds"
+        assert _sign_route_with_direction("Gold Line", 57, 834, {}) == "Gold>Hereford"
+    with patch.object(app_module, "_next_destination_label", return_value=None):
+        assert _sign_route_with_direction("Gold Line", 57, 834, {}) == "Gold Line"
+
+
+def test_transloc_arrivals_with_directions():
+    payload = [
+        {"RouteDescription": "Gold Line", "RouteId": 57, "RouteStopId": 824, "StopDescription": "A",
+         "Times": [{"Seconds": 881}]},
+        {"RouteDescription": "Gold Line", "RouteId": 57, "RouteStopId": 834, "StopDescription": "B",
+         "Times": [{"Seconds": 543}]},
+    ]
+
+    async def fake_get(*args, **kwargs):
+        return payload
+
+    dests = {"824": "Barracks", "834": "Hereford"}
+    with patch.object(app_module, "_proxy_transloc_get", fake_get), \
+         patch.object(app_module, "_next_destination_label", side_effect=lambda r, rs: dests[str(rs)]):
+        plain, _ = asyncio.run(_transloc_arrivals(["16", "26"], None))
+        directed, _ = asyncio.run(_transloc_arrivals(
+            ["16", "26"], None, show_directions=True, direction_names={"Hereford": "Grounds"}
+        ))
+    assert plain == [("Gold Line", 881.0), ("Gold Line", 543.0)]
+    assert directed == [("Gold>Barracks", 881.0), ("Gold>Grounds", 543.0)]

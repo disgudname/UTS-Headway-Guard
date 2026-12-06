@@ -12589,12 +12589,34 @@ def _is_cat_stop_id(stop_id: str) -> bool:
     return stop_id.isdigit() and len(stop_id) == 5
 
 
+def _sign_route_with_direction(
+    route_desc: str, route_id: Any, route_stop_id: Any, direction_names: Dict[str, str]
+) -> str:
+    """Signage label with the bus's direction, for a feed code with show_directions on:
+    "Gold Line" heading for Barracks -> "Gold>Barracks". The direction is the next
+    landmark ahead (/route-destinations, _next_destination_label), optionally renamed per
+    feed code (direction_names, e.g. {"Hereford": "Grounds"} at NGPG, where a Hereford-bound
+    Gold Line bus is the one riders take to Grounds). No space, so the sign never wraps
+    between route and direction. A route with no landmark ahead keeps its plain name."""
+    dest = _next_destination_label(route_id, route_stop_id)
+    if not dest:
+        return route_desc
+    dest = direction_names.get(dest, dest)
+    short = re.sub(r"\s+Line$", "", route_desc, flags=re.IGNORECASE)
+    return f"{short}>{dest}"
+
+
 async def _transloc_arrivals(
-    stop_ids: List[str], base_url: Optional[str]
+    stop_ids: List[str],
+    base_url: Optional[str],
+    *,
+    show_directions: bool = False,
+    direction_names: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Tuple[str, float]], Optional[str]]:
     """Fetch TransLoc arrivals for one or more stop IDs, as a flat list of
     (route_desc, seconds_until_arrival), plus the raw TransLoc stop name (from
-    StopDescription, not any admin-set display name)."""
+    StopDescription, not any admin-set display name). With show_directions, route_desc
+    carries the bus's direction (see _sign_route_with_direction)."""
     if not stop_ids:
         return [], None
     joined_ids = ",".join(stop_ids)
@@ -12617,6 +12639,13 @@ async def _transloc_arrivals(
     if isinstance(data, list):
         for entry in data:
             route_desc = _simplify_route_name((entry.get("RouteDescription") or "Bus").strip().rstrip("."))
+            if show_directions:
+                route_desc = _sign_route_with_direction(
+                    route_desc,
+                    entry.get("RouteID") if entry.get("RouteID") is not None else entry.get("RouteId"),
+                    entry.get("RouteStopID") if entry.get("RouteStopID") is not None else entry.get("RouteStopId"),
+                    direction_names or {},
+                )
             for t in entry.get("Times") or []:
                 if t.get("IsArriving") or (t.get("Text") or "").strip().lower() == "arriving":
                     arrivals.append((route_desc, 0.0))
@@ -12990,7 +13019,10 @@ def _group_arrivals(
     ETAs behave identically regardless of origin, including feed codes that mix both."""
     route_labels: Dict[str, List[str]] = {}
     route_first_seconds: Dict[str, float] = {}
-    for route_desc, seconds in arrivals:
+    # Soonest first, so max_per_route keeps the soonest times. Arrivals come in stop by
+    # stop, and a route seen at two stops (NGPG's two Gold Line stops) used to keep the
+    # first stop's two times and drop a sooner bus at the second.
+    for route_desc, seconds in sorted(arrivals, key=lambda a: a[1]):
         label = "0min" if seconds <= 0 else f"{math.ceil(seconds / 60)}min"
         if route_desc not in route_labels:
             route_labels[route_desc] = []
@@ -13005,15 +13037,26 @@ def _group_arrivals(
 
 
 async def _mixed_route_labels(
-    stop_ids: List[str], base_url: Optional[str], *, max_per_route: Optional[int] = None
+    stop_ids: List[str],
+    base_url: Optional[str],
+    *,
+    max_per_route: Optional[int] = None,
+    feed_entry: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, List[str]], Dict[str, float], Optional[str]]:
     """Split stop_ids into CAT vs TransLoc (see _is_cat_stop_id) and fetch+merge arrivals
     from whichever APIs are actually needed, so a single feed code can freely mix stop IDs
-    from both systems."""
+    from both systems. feed_entry (a /feed-codes entry) can turn on UTS directions
+    (show_directions, direction_names)."""
     cat_ids = [s for s in stop_ids if _is_cat_stop_id(s)]
     transloc_ids = [s for s in stop_ids if not _is_cat_stop_id(s)]
+    entry = feed_entry or {}
+    names = entry.get("direction_names")
     (transloc_arrivals, transloc_stop_name), (cat_arrivals, cat_stop_name) = await asyncio.gather(
-        _transloc_arrivals(transloc_ids, base_url),
+        _transloc_arrivals(
+            transloc_ids, base_url,
+            show_directions=bool(entry.get("show_directions")),
+            direction_names=names if isinstance(names, dict) else {},
+        ),
         _cat_arrivals(cat_ids),
     )
     route_labels, route_first_seconds = _group_arrivals(
@@ -13029,6 +13072,7 @@ async def _rss_feed_response(
     *,
     feed_key: Optional[str] = None,
     display_name: Optional[str] = None,
+    feed_entry: Optional[Dict[str, Any]] = None,
 ) -> Response:
     """Build an RSS 2.0 feed of upcoming bus arrivals for one or more resolved stop IDs.
 
@@ -13042,7 +13086,9 @@ async def _rss_feed_response(
     now = datetime.now(timezone.utc)
     pub_date = now.strftime("%a, %d %b %Y %H:%M:%S +0000")
 
-    route_labels, route_first_seconds, stop_name_from_data = await _mixed_route_labels(stop_ids, base_url)
+    route_labels, route_first_seconds, stop_name_from_data = await _mixed_route_labels(
+        stop_ids, base_url, feed_entry=feed_entry
+    )
 
     stop_name = display_name or stop_name_from_data or f"Stop {joined_ids}"
 
@@ -13154,6 +13200,7 @@ async def rss_stop_arrivals_by_code(
     return await _rss_feed_response(
         request, entry["stop_ids"], base_url,
         feed_key=code.strip().upper(), display_name=entry.get("name") or None,
+        feed_entry=entry,
     )
 
 
@@ -13171,6 +13218,7 @@ async def _cap_feed_response(
     *,
     feed_key: Optional[str] = None,
     display_name: Optional[str] = None,
+    feed_entry: Optional[Dict[str, Any]] = None,
 ) -> Response:
     """Build a CAP 1.2 feed of upcoming bus arrivals for one or more resolved stop IDs.
 
@@ -13184,7 +13232,7 @@ async def _cap_feed_response(
     site_root = str(request.base_url).rstrip("/").replace("http://", "https://", 1)
 
     route_labels, route_first_seconds, stop_name_from_data = await _mixed_route_labels(
-        stop_ids, base_url, max_per_route=2
+        stop_ids, base_url, max_per_route=2, feed_entry=feed_entry
     )
     stop_name = display_name or stop_name_from_data or f"Stop {joined_ids}"
 
@@ -13347,6 +13395,7 @@ async def cap_stop_arrivals_by_code(
     return await _cap_feed_response(
         request, entry["stop_ids"], base_url,
         feed_key=code.strip().upper(), display_name=entry.get("name") or None,
+        feed_entry=entry,
     )
 
 
@@ -18817,11 +18866,28 @@ async def upsert_feed_code(request: Request):
         raise HTTPException(status_code=400, detail="stop_ids is required")
 
     codes = _load_feed_codes()
+    previous = codes.get(code) or {}
+    # Sign directions ("Gold>Barracks", see _sign_route_with_direction). Kept from the
+    # saved entry when the body leaves them out.
+    show_directions = bool(body.get("show_directions", previous.get("show_directions", False)))
+    raw_names = body.get("direction_names", previous.get("direction_names") or {})
+    if isinstance(raw_names, str):
+        # "Hereford=Grounds, Foo=Bar"
+        pairs = [p.split("=", 1) for p in raw_names.split(",") if "=" in p]
+        raw_names = {a.strip(): b.strip() for a, b in pairs if a.strip() and b.strip()}
+    direction_names = (
+        {str(k).strip(): str(v).strip() for k, v in raw_names.items() if str(k).strip() and str(v).strip()}
+        if isinstance(raw_names, dict) else {}
+    )
     codes[code] = {
         "stop_ids": stop_ids,
         "name": name,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if show_directions:
+        codes[code]["show_directions"] = True
+    if direction_names:
+        codes[code]["direction_names"] = direction_names
     _save_feed_codes(codes)
     return {"code": code, "entry": codes[code]}
 

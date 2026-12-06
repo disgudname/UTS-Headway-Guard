@@ -47,15 +47,22 @@
     show <code>RouteName (Direction)</code> automatically, with no destination
     configuration needed.
   </p>
+  <p class="subtitle">
+    <strong>Sign directions:</strong> tick it to show which way each UVATransit bus is going,
+    as <code>Gold&gt;Barracks</code> (the next landmark ahead, from
+    <a href="/route-destinations">Route Destinations</a>). Rename a landmark for this code
+    only with <code>Hereford=Grounds</code> (comma-separate several).
+  </p>
 
   <table>
     <thead>
       <tr>
-        <th style="width: 12%">Code</th>
-        <th style="width: 16%">Stop ID(s)</th>
-        <th style="width: 20%">Name (optional)</th>
-        <th style="width: 32%">Feed URLs</th>
-        <th style="width: 20%">Actions</th>
+        <th style="width: 10%">Code</th>
+        <th style="width: 14%">Stop ID(s)</th>
+        <th style="width: 18%">Name (optional)</th>
+        <th style="width: 18%">Sign directions</th>
+        <th style="width: 25%">Feed URLs</th>
+        <th style="width: 15%">Actions</th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -64,6 +71,7 @@
         <td><input type="text" id="new-code" placeholder="e.g. NGPG" maxlength="20"></td>
         <td><input type="text" id="new-stop-id" placeholder="e.g. 66 or 40, 113, 19002"></td>
         <td><input type="text" id="new-name" placeholder="e.g. North Grounds Parking Garage"></td>
+        <td></td>
         <td colspan="2"><button class="primary" id="add-btn">Add code</button></td>
       </tr>
     </tbody>
@@ -114,6 +122,21 @@
       nameTd.appendChild(nameInput);
       tr.appendChild(nameTd);
 
+      const dirTd = document.createElement('td');
+      const dirLabel = document.createElement('label');
+      const dirCheck = document.createElement('input');
+      dirCheck.type = 'checkbox';
+      dirCheck.checked = !!entry.show_directions;
+      dirLabel.appendChild(dirCheck);
+      dirLabel.appendChild(document.createTextNode(' Show'));
+      const dirNames = document.createElement('input');
+      dirNames.type = 'text';
+      dirNames.placeholder = 'e.g. Hereford=Grounds';
+      dirNames.value = Object.entries(entry.direction_names || {}).map(([a, b]) => a + '=' + b).join(', ');
+      dirTd.appendChild(dirLabel);
+      dirTd.appendChild(dirNames);
+      tr.appendChild(dirTd);
+
       const linksTd = document.createElement('td');
       linksTd.className = 'feed-links';
       const rssLink = document.createElement('a');
@@ -133,7 +156,10 @@
       const saveBtn = document.createElement('button');
       saveBtn.className = 'primary';
       saveBtn.textContent = 'Save';
-      saveBtn.onclick = () => saveCode(code, stopIdInput.value.trim(), nameInput.value.trim());
+      saveBtn.onclick = () => saveCode(code, stopIdInput.value.trim(), nameInput.value.trim(), {
+        show_directions: dirCheck.checked,
+        direction_names: dirNames.value.trim(),
+      });
       const deleteBtn = document.createElement('button');
       deleteBtn.className = 'danger';
       deleteBtn.textContent = 'Delete';
@@ -167,7 +193,7 @@
       }
     }
 
-    async function saveCode(code, stopIdsRaw, name) {
+    async function saveCode(code, stopIdsRaw, name, extra) {
       const stopIds = stopIdsRaw.split(',').map((s) => s.trim()).filter(Boolean);
       if (!stopIds.length) {
         setStatus('At least one stop ID is required.', true);
@@ -178,7 +204,7 @@
         const r = await fetch('/v1/feed-codes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code, stop_ids: stopIds, name }),
+          body: JSON.stringify(Object.assign({ code, stop_ids: stopIds, name }, extra || {})),
         });
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
