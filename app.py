@@ -836,7 +836,12 @@ def _sanitize_signage_lines(text: str) -> str:
 NOVANEX_LINE_DOTS = 96
 NOVANEX_GAP = 2
 NOVANEX_SPACE_ADVANCE = 5
-NOVANEX_FILL_TO = 90
+# Fill a padded line to about 80 of the 96 dots, not more: on the sign, padding that runs
+# past the line carries over and breaks the NEXT line early ("Welcome" padded to ~90 put
+# "to" and "North" on separate lines, 2026-12-06). 80 still leaves no room for any word
+# longer than one letter, so the next word always wraps.
+NOVANEX_FILL_TO = 80
+_NOVANEX_WIDE = set("WM")
 _NOVANEX_NARROW = set("il1!.,:;'|I")
 _NOVANEX_MEDIUM = set("<>()[]-")
 
@@ -848,6 +853,8 @@ def _novanex_text_dots(text: str) -> int:
             width += NOVANEX_SPACE_ADVANCE
         elif ch in _NOVANEX_NARROW:
             width += 2 + NOVANEX_GAP
+        elif ch in _NOVANEX_WIDE:
+            width += 9 + NOVANEX_GAP
         elif ch in _NOVANEX_MEDIUM:
             width += 4 + NOVANEX_GAP
         else:
