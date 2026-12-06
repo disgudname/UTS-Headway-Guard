@@ -13289,15 +13289,23 @@ async def _cap_feed_response(
     # though the arrivals data is unchanged. Only mint fresh identifier+sent when the text
     # actually moves. expires always slides forward on a cache hit so the alert never goes
     # stale purely from repeated identical polls.
+    # The Novanex OnAlert sign (NGPG) shows "headline: description", so with both set to
+    # the full text every pass showed everything twice. A feed code's cap_headline
+    # (/feed-codes) replaces the headline with a short label, sized to fill exactly one
+    # page (two lines) so the arrivals in the description start on a fresh page.
+    cap_headline = _sanitize_signage_text(str((feed_entry or {}).get("cap_headline") or "")).strip()
+    headline_text = cap_headline or message_text
+
     cache_key = feed_key or joined_ids
     cached = _CAP_ALERT_CACHE.get(cache_key)
-    if cached is not None and cached.get("content") == message_text:
+    content_key = f"{headline_text}|{message_text}"
+    if cached is not None and cached.get("content") == content_key:
         identifier = cached["identifier"]
         sent_dt = cached["sent_dt"]
     else:
         identifier = f"uts-stop-{cache_key}-{uuid.uuid4().hex}"
         sent_dt = now
-        _CAP_ALERT_CACHE[cache_key] = {"content": message_text, "identifier": identifier, "sent_dt": sent_dt}
+        _CAP_ALERT_CACHE[cache_key] = {"content": content_key, "identifier": identifier, "sent_dt": sent_dt}
     # CAP dateTimes carry their own UTC offset rather than always being "Z"/+00:00, so we
     # render them in America/New_York (Charlottesville) local time — isoformat() picks the
     # correct EST/EDT offset automatically via ZoneInfo's DST rules.
@@ -13343,7 +13351,7 @@ async def _cap_feed_response(
     ET.SubElement(info, "effective").text = effective_str
     ET.SubElement(info, "expires").text = expires_str
     ET.SubElement(info, "senderName").text = "UVATransit"
-    ET.SubElement(info, "headline").text = message_text
+    ET.SubElement(info, "headline").text = headline_text
     ET.SubElement(info, "description").text = message_text
     ET.SubElement(info, "instruction").text = "Check the arrivals display or UVATransit app for updates."
     ET.SubElement(info, "web").text = arrivals_link
@@ -18884,6 +18892,9 @@ async def upsert_feed_code(request: Request):
         "name": name,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    cap_headline = str(body.get("cap_headline", previous.get("cap_headline") or "")).strip()
+    if cap_headline:
+        codes[code]["cap_headline"] = cap_headline
     if show_directions:
         codes[code]["show_directions"] = True
     if direction_names:

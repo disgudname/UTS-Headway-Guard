@@ -52,6 +52,9 @@
     as <code>Gold&gt;Barracks</code> (the next landmark ahead, from
     <a href="/route-destinations">Route Destinations</a>). Rename a landmark for this code
     only with <code>Hereford=Grounds</code> (comma-separate several).
+    <strong>CAP headline:</strong> the OnAlert sign shows <code>headline: description</code>.
+    Left blank, both carry the full arrivals text (shown twice). Set a short label that fills
+    exactly two lines of the sign so the arrivals start on a fresh page.
   </p>
 
   <table>
@@ -60,7 +63,7 @@
         <th style="width: 10%">Code</th>
         <th style="width: 14%">Stop ID(s)</th>
         <th style="width: 18%">Name (optional)</th>
-        <th style="width: 18%">Sign directions</th>
+        <th style="width: 18%">Sign directions / CAP headline</th>
         <th style="width: 25%">Feed URLs</th>
         <th style="width: 15%">Actions</th>
       </tr>
@@ -135,6 +138,12 @@
       dirNames.value = Object.entries(entry.direction_names || {}).map(([a, b]) => a + '=' + b).join(', ');
       dirTd.appendChild(dirLabel);
       dirTd.appendChild(dirNames);
+      const headlineInput = document.createElement('input');
+      headlineInput.type = 'text';
+      headlineInput.placeholder = 'CAP headline (blank = full text)';
+      headlineInput.value = entry.cap_headline || '';
+      headlineInput.style.marginTop = '4px';
+      dirTd.appendChild(headlineInput);
       tr.appendChild(dirTd);
 
       const linksTd = document.createElement('td');
@@ -159,6 +168,7 @@
       saveBtn.onclick = () => saveCode(code, stopIdInput.value.trim(), nameInput.value.trim(), {
         show_directions: dirCheck.checked,
         direction_names: dirNames.value.trim(),
+        cap_headline: headlineInput.value.trim(),
       });
       const deleteBtn = document.createElement('button');
       deleteBtn.className = 'danger';

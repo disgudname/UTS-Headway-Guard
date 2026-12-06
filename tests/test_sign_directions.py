@@ -49,3 +49,18 @@ def test_transloc_arrivals_with_directions():
         ))
     assert plain == [("Gold Line", 881.0), ("Gold Line", 543.0)]
     assert directed == [("Gold>Barracks", 881.0), ("Gold>Grounds", 543.0)]
+
+
+def test_cap_headline_replaces_headline_only():
+    from fastapi.testclient import TestClient
+
+    async def fake_labels(stop_ids, base_url, **kwargs):
+        return {"Gold>Grnds": ["6min", "22min"]}, {"Gold>Grnds": 360.0}, "Massie Rd"
+
+    codes = {"ZZTEST": {"stop_ids": ["16"], "name": "Test", "cap_headline": "Next Buses at Garage"}}
+    with patch.object(app_module, "_load_feed_codes", return_value=codes), \
+         patch.object(app_module, "_mixed_route_labels", fake_labels), \
+         patch.object(app_module, "_active_notice_texts", return_value=[]):
+        body = TestClient(app_module.app).get("/api/cap/stop_arrivals/ZZTEST").text
+    assert "<headline>Next Buses at Garage</headline>" in body
+    assert "<description>Gold&gt;Grnds 6min,22min</description>" in body

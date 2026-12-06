@@ -742,6 +742,9 @@ A code can also show which way each UTS bus is going ("Sign directions" at `/fee
 (route name minus " Line", then the next `/route-destinations` landmark ahead, via
 `_sign_route_with_direction`), with per-code renames like `Hereford=Grounds`. Used at NGPG, where
 Gold Line passes the garage the same way in both directions.
+The OnAlert sign shows `headline: description`; a code's `cap_headline` replaces the CAP headline
+(normally the full text, so the sign shows it twice) with a short label sized to fill exactly two
+sign lines, leaving the description as-is.
 
 **UI editor:** `/feed-codes` (dispatcher auth required)
 
