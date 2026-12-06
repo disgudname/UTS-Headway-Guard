@@ -5,8 +5,8 @@ One check per run; Windows Task Scheduler runs it every 5 minutes on [home] (tas
 records which stops every route serves within WATCH_RADIUS_M of the garage. The first run
 saves that as the baseline; after that, any change (a route gains or loses a stop near the
 garage, a new stop appears there, or a stop is named for the garage) is pushed to ntfy
-(NTFY_TOPIC, the ETA health-check channel) and becomes the new baseline. Lot shuttles are
-ignored (game days would set it off).
+(NTFY_TOPIC, the ETA health-check channel) and becomes the new baseline. Only Gold Line and
+Silver Line are watched (the routes that serve the garage).
 
 Baseline when set up (2026-12-06): Gold Line 57 (weekends / after 6 PM) at stops 16 + 26,
 Gold Line 67 (weekday detour) at 108 + 26, Silver Line 58 at 26. Hidden route 78 is
@@ -29,6 +29,8 @@ LOG = ROOT / "data-local" / "route_watch" / "ngpg_log.txt"
 TRANSLOC = "https://uva.transloc.com/Services/JSONPRelay.svc/GetRoutesForMapWithScheduleWithEncodedLine?APIKey=8882812681"
 GARAGE = (38.0457, -78.5082)  # Massie Rd by JPJ, between stops 16/108 and 26
 WATCH_RADIUS_M = 700
+# Only the routes that serve the garage (user, 2026-12-06): Gold Line both ways, Silver Line weekdays.
+WATCH_ROUTES = ("gold line", "silver line")
 
 
 def user_env(name):
@@ -50,7 +52,7 @@ def snapshot():
     snap = {}
     for r in routes:
         name = (r.get("Description") or "").strip()
-        if "shuttle" in name.lower():
+        if not name.lower().startswith(WATCH_ROUTES):
             continue
         label = f"{name} ({r.get('RouteID')}{', ' + r['InfoText'] if r.get('InfoText') else ''})"
         stops = {}
