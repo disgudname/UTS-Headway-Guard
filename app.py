@@ -820,7 +820,50 @@ def _sanitize_signage_text(text: str) -> str:
     """
     return _SIGNAGE_UNSAFE_CHARS_RE.sub("", text or "").strip()
 
-def _active_notice_texts(stop_ids: Sequence[str], cap_feed_code: Optional[str] = None) -> List[Tuple[str, str]]:
+def _sanitize_signage_lines(text: str) -> str:
+    """_sanitize_signage_text per line, keeping the line breaks (a short message's line
+    breaks are line breaks on the CAP sign, see _novanex_line_break)."""
+    lines = [_sanitize_signage_text(line) for line in (text or "").splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+# Novanex OnAlert sign (NGPG): 96 x 16 LEDs, two lines per page, each line centered,
+# proportional font. Measured from photos of the sign 2026-12-06: most glyphs are 7 dots
+# wide with 2 dots between letters; i, l, 1 and punctuation are narrow. The space is a guess
+# (~5) from a test where 20 spaces wrapped. The sign keeps runs of spaces, so a line break
+# is made by padding a line with spaces until the next word no longer fits; spaces past the
+# end of the line would carry over and push the next line right, so the pad stops short.
+NOVANEX_LINE_DOTS = 96
+NOVANEX_GAP = 2
+NOVANEX_SPACE_ADVANCE = 5
+NOVANEX_FILL_TO = 90
+_NOVANEX_NARROW = set("il1!.,:;'|I")
+_NOVANEX_MEDIUM = set("<>()[]-")
+
+
+def _novanex_text_dots(text: str) -> int:
+    width = 0
+    for ch in text:
+        if ch == " ":
+            width += NOVANEX_SPACE_ADVANCE
+        elif ch in _NOVANEX_NARROW:
+            width += 2 + NOVANEX_GAP
+        elif ch in _NOVANEX_MEDIUM:
+            width += 4 + NOVANEX_GAP
+        else:
+            width += 7 + NOVANEX_GAP
+    return max(0, width - NOVANEX_GAP)
+
+
+def _novanex_line_break(line: str) -> str:
+    """The spaces to put after `line` so the next word starts a new line on the sign."""
+    room = NOVANEX_FILL_TO - _novanex_text_dots(line)
+    return " " * max(1, room // NOVANEX_SPACE_ADVANCE)
+
+
+def _active_notice_texts(
+    stop_ids: Sequence[str], cap_feed_code: Optional[str] = None, *, keep_lines: bool = False
+) -> List[Tuple[str, str]]:
     """Active, non-staff-only notices targeting these stops, as (id, text).
 
     Uses each notice's short_message (written for LED signage) if set, falling back to
@@ -832,7 +875,10 @@ def _active_notice_texts(stop_ids: Sequence[str], cap_feed_code: Optional[str] =
     result: List[Tuple[str, str]] = []
     for n in notices:
         raw_text = (n.get("short_message") or "").strip() or (n.get("message") or "").strip()
-        text = _sanitize_signage_text(raw_text)
+        # A line break typed in the notice is a line break on the CAP sign (keep_lines, see
+        # _novanex_line_break); everywhere else it is just a space.
+        lines = [_sanitize_signage_text(line) for line in raw_text.splitlines()]
+        text = ("\n" if keep_lines else " ").join(line for line in lines if line)
         if text:
             result.append((str(n.get("id") or ""), text))
     return result
@@ -13273,10 +13319,21 @@ async def _cap_feed_response(
     # consumers (including, on the same sign, the university's actual emergency feed) may
     # treat Severe/Immediate as a trigger for escalated behavior. Never let a routine detour
     # notice look like a real emergency.
-    active_notices = _active_notice_texts(stop_ids, cap_feed_code=feed_key)
+    active_notices = _active_notice_texts(stop_ids, cap_feed_code=feed_key, keep_lines=True)
     if active_notices:
         alert_suffix = " ".join(text for _, text in active_notices)
-        message_text = f"{arrivals_text} {alert_suffix}"
+        if "\n" in alert_suffix:
+            # Line breaks typed in a notice: pad each line so the next starts a new line,
+            # and start the notice on its own line after the last route's times.
+            lines = alert_suffix.split("\n")
+            alert_suffix = "".join(
+                line + (_novanex_line_break(line) if i < len(lines) - 1 else "")
+                for i, line in enumerate(lines)
+            )
+            last_line = ",".join(sorted_routes[-1][1]) if sorted_routes else arrivals_text
+            message_text = f"{arrivals_text}{_novanex_line_break(last_line)}{alert_suffix}"
+        else:
+            message_text = f"{arrivals_text} {alert_suffix}"
     else:
         message_text = arrivals_text
     cap_severity = "Minor"
@@ -18762,7 +18819,7 @@ async def create_system_notice(request: Request):
     notice = {
         "id": str(uuid.uuid4()),
         "message": body.get("message", "").strip(),
-        "short_message": _sanitize_signage_text(body.get("short_message") or ""),
+        "short_message": _sanitize_signage_lines(body.get("short_message") or ""),
         "severity": body.get("severity", "yellow"),  # red, yellow, green
         "start_time": body.get("start_time"),  # ISO8601 string or null
         "end_time": body.get("end_time"),  # ISO8601 string or null
@@ -18794,7 +18851,7 @@ async def update_system_notice(request: Request, notice_id: str):
             if "message" in body:
                 notices[i]["message"] = body["message"].strip()
             if "short_message" in body:
-                notices[i]["short_message"] = _sanitize_signage_text(body["short_message"] or "")
+                notices[i]["short_message"] = _sanitize_signage_lines(body["short_message"] or "")
             if "severity" in body:
                 sev = body["severity"]
                 notices[i]["severity"] = sev if sev in ("red", "yellow", "green") else "yellow"

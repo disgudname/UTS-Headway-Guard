@@ -64,3 +64,30 @@ def test_cap_headline_replaces_headline_only():
         body = TestClient(app_module.app).get("/api/cap/stop_arrivals/ZZTEST").text
     assert "<headline>Next Buses at Garage</headline>" in body
     assert "<description>Gold&gt;Grnds 6min,22min</description>" in body
+
+
+def test_cap_notice_line_breaks_become_padding():
+    from fastapi.testclient import TestClient
+
+    async def fake_labels(stop_ids, base_url, **kwargs):
+        return {"Gold>Grnds": ["2min", "16min"]}, {"Gold>Grnds": 120.0}, "Massie Rd"
+
+    def fake_notices(stop_ids, cap_feed_code=None, keep_lines=False):
+        return [("n1", "Welcome to\nthe North" if keep_lines else "Welcome to the North")]
+
+    codes = {"ZZTEST": {"stop_ids": ["16"], "name": "Test"}}
+    with patch.object(app_module, "_load_feed_codes", return_value=codes), \
+         patch.object(app_module, "_mixed_route_labels", fake_labels), \
+         patch.object(app_module, "_active_notice_texts", fake_notices):
+        body = TestClient(app_module.app).get("/api/cap/stop_arrivals/ZZTEST").text
+    pad_times = app_module._novanex_line_break("2min,16min")
+    pad_welcome = app_module._novanex_line_break("Welcome to")
+    expected = f"Gold&gt;Grnds 2min,16min{pad_times}Welcome to{pad_welcome}the North"
+    assert f"<description>{expected}</description>" in body
+    assert len(pad_times) > 1 and len(pad_welcome) >= 1
+
+
+def test_novanex_widths_match_the_photos():
+    # Measured on the NGPG sign 2026-12-06: "Gold>Brcks" is 79 dots, a line is 96.
+    assert abs(app_module._novanex_text_dots("Gold>Brcks") - 79) <= 2
+    assert app_module._sanitize_signage_lines("Welcome to\r\nthe North\n") == "Welcome to\nthe North"

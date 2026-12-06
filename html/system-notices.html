@@ -565,10 +565,10 @@ renderStopChips();
 if(noticeShortMessage){
   noticeShortMessage.addEventListener('input', () => {
     const before = noticeShortMessage.value;
-    const filtered = before.replace(/[^\x20-\x7E]/g, '');
+    const filtered = before.replace(/[^\x20-\x7E\n]/g, '');
     if(filtered !== before){
       const start = noticeShortMessage.selectionStart;
-      const removedBeforeCursor = before.slice(0, start).length - before.slice(0, start).replace(/[^\x20-\x7E]/g, '').length;
+      const removedBeforeCursor = before.slice(0, start).length - before.slice(0, start).replace(/[^\x20-\x7E\n]/g, '').length;
       noticeShortMessage.value = filtered;
       const newPos = Math.max(0, start - removedBeforeCursor);
       noticeShortMessage.setSelectionRange(newPos, newPos);

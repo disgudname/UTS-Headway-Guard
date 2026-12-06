@@ -745,6 +745,9 @@ Gold Line passes the garage the same way in both directions.
 The OnAlert sign shows `headline: description`; a code's `cap_headline` replaces the CAP headline
 (normally the full text, so the sign shows it twice) with a short label sized to fill exactly two
 sign lines, leaving the description as-is.
+The sign keeps runs of spaces, so a line break typed in a notice's short message becomes padding
+on CAP feeds (`_novanex_line_break`, sized by `_novanex_text_dots` for the sign's 96-dot lines):
+each line ends early and the notice starts on its own line. Other outputs turn the breaks into spaces.
 
 **UI editor:** `/feed-codes` (dispatcher auth required)
 
