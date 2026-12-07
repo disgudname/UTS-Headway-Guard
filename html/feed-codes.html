@@ -53,6 +53,9 @@
     <a href="/route-destinations">Route Destinations</a>). Rename a landmark for this code
     only with <code>Hereford=Grounds</code> (comma-separate several). List route names
     (e.g. <code>Gold Line</code>) to give only those routes a direction; blank means every route.
+    <strong>Our ETAs:</strong> tick it to give this code's RSS/CAP feeds our own ETA engine's
+    times instead of TransLoc's. A route we have no time for keeps TransLoc's, and lot shuttles
+    always do. Untick to go back to TransLoc; the sign picks it up on its next poll.
     <strong>CAP headline:</strong> the OnAlert sign shows <code>headline: description</code>.
     Left blank, both carry the full arrivals text (shown twice). Set a short label that fills
     exactly two lines of the sign so the arrivals start on a fresh page.
@@ -151,6 +154,15 @@
       headlineInput.value = entry.cap_headline || '';
       headlineInput.style.marginTop = '4px';
       dirTd.appendChild(headlineInput);
+      const etaLabel = document.createElement('label');
+      etaLabel.style.display = 'block';
+      etaLabel.style.marginTop = '4px';
+      const etaCheck = document.createElement('input');
+      etaCheck.type = 'checkbox';
+      etaCheck.checked = !!entry.our_etas;
+      etaLabel.appendChild(etaCheck);
+      etaLabel.appendChild(document.createTextNode(' Our ETAs (off = TransLoc's)'));
+      dirTd.appendChild(etaLabel);
       tr.appendChild(dirTd);
 
       const linksTd = document.createElement('td');
@@ -177,6 +189,7 @@
         direction_names: dirNames.value.trim(),
         direction_routes: dirRoutes.value.trim(),
         cap_headline: headlineInput.value.trim(),
+        our_etas: etaCheck.checked,
       });
       const deleteBtn = document.createElement('button');
       deleteBtn.className = 'danger';

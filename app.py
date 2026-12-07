@@ -12743,11 +12743,14 @@ async def _transloc_arrivals(
     show_directions: bool = False,
     direction_names: Optional[Dict[str, str]] = None,
     direction_routes: Optional[Sequence[str]] = None,
+    our_etas: bool = False,
 ) -> Tuple[List[Tuple[str, float]], Optional[str]]:
     """Fetch TransLoc arrivals for one or more stop IDs, as a flat list of
     (route_desc, seconds_until_arrival), plus the raw TransLoc stop name (from
     StopDescription, not any admin-set display name). With show_directions, route_desc
-    carries the bus's direction (see _sign_route_with_direction)."""
+    carries the bus's direction (see _sign_route_with_direction). With our_etas (a feed
+    code's "Our ETAs" setting), each route's times come from our engine, TransLoc's where
+    we have none and always for lot shuttles (_swap_in_our_etas)."""
     if not stop_ids:
         return [], None
     joined_ids = ",".join(stop_ids)
@@ -12757,6 +12760,8 @@ async def _transloc_arrivals(
         data = await _proxy_transloc_get(url, params=params, base_url=base_url)
     except HTTPException:
         data = []
+    if our_etas and isinstance(data, list):
+        data = await _swap_in_our_etas(data, stop_ids)
 
     stop_name: Optional[str] = None
     if isinstance(data, list):
@@ -13218,6 +13223,7 @@ async def _mixed_route_labels(
             show_directions=bool(entry.get("show_directions")),
             direction_names=names if isinstance(names, dict) else {},
             direction_routes=entry.get("direction_routes") or None,
+            our_etas=bool(entry.get("our_etas")),
         ),
         _cat_arrivals(cat_ids),
     )
@@ -19181,6 +19187,9 @@ async def upsert_feed_code(request: Request):
         codes[code]["direction_routes"] = direction_routes
     if show_directions:
         codes[code]["show_directions"] = True
+    # CAP/RSS times from our ETA engine instead of TransLoc's (off by default; flip back at /feed-codes).
+    if bool(body.get("our_etas", previous.get("our_etas", False))):
+        codes[code]["our_etas"] = True
     if direction_names:
         codes[code]["direction_names"] = direction_names
     _save_feed_codes(codes)

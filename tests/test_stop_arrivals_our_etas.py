@@ -58,3 +58,28 @@ def test_route_transloc_left_out_is_added(monkeypatch):
     assert out[0]["RouteDescription"] == "Gold Line"
     assert out[0]["Times"][0]["Seconds"] == 106
     assert out[0]["EtaSource"] == "ours"
+
+
+def _feed_labels(entry, monkeypatch):
+    async def fake_transloc(url, params=None, base_url=None):
+        return [_transloc_entry(58, 1077, "Silver Line", [600])]
+
+    async def fake_eta():
+        return {"arrivals": [{"RouteId": "58", "RouteStopId": "1077", "Times": [{"VehicleId": "23", "Seconds": 180.0}]}]}
+
+    async def no_cat(ids):
+        return [], None
+
+    monkeypatch.setattr(app, "_proxy_transloc_get", fake_transloc)
+    monkeypatch.setattr(app, "eta_uts_stop_arrivals", fake_eta)
+    monkeypatch.setattr(app, "_cat_arrivals", no_cat)
+    monkeypatch.setattr(app.state, "routes_raw", [], raising=False)
+    _labels, first, _name = asyncio.run(app._mixed_route_labels(["200"], None, feed_entry=entry))
+    return first
+
+
+def test_feed_code_our_etas_setting(monkeypatch):
+    # Off (the default): the CAP/RSS feeds keep TransLoc's times.
+    assert list(_feed_labels({"stop_ids": ["200"]}, monkeypatch).values()) == [600.0]
+    # On: our engine's.
+    assert list(_feed_labels({"stop_ids": ["200"], "our_etas": True}, monkeypatch).values()) == [180.0]

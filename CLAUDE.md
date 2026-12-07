@@ -742,6 +742,8 @@ A code can also show which way each UTS bus is going ("Sign directions" at `/fee
 (route name minus " Line", then the next `/route-destinations` landmark ahead, via
 `_sign_route_with_direction`), with per-code renames like `Hereford=Grounds`. Used at NGPG, where
 Gold Line passes the garage the same way in both directions.
+A code's "Our ETAs" box (`our_etas` in the entry, off by default) gives its RSS/CAP feeds our engine's times instead of
+TransLoc's (`_swap_in_our_etas` inside `_transloc_arrivals`: TransLoc's per route where we have none, always for lot shuttles).
 The OnAlert sign shows `headline: description`; a code's `cap_headline` replaces the CAP headline
 (normally the full text, so the sign shows it twice) with a short label sized to fill exactly two
 sign lines, leaving the description as-is.
