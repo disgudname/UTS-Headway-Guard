@@ -499,55 +499,84 @@ header .subtitle {
   text-overflow: ellipsis;
 }
 
+/* Phone tabs (Trips / Roster / Map) under the map; hidden on desktop. */
+.mobile-tabs {
+  display: none;
+}
+
 @media (max-width: 900px) {
-  /* The desktop layout gives .main-layout the full remaining viewport height
-     and splits it 45vh/1fr/1fr. On mobile that math breaks: the fixed header
-     plus nav-bar.js's bottom tab bar already eat a big chunk of the 100vh the
-     row heights are computed against, so 45vh for the map alone can leave next
-     to nothing for the 1fr rows -- Active Trips and the Duty Roster end up
-     cropped to their header strip. Switch to an auto-height stack that scrolls
-     as a whole instead. */
+  /* Phones: the map on top, then a tab strip, then ONE panel (Active Trips or the
+     Duty Roster) filling the rest and scrolling on its own. The Map tab hides both
+     panels so the map gets the whole screen. The tab lives in data-mobile-tab on
+     .main-layout (set by the script in vandispatch2.html, remembered per device). */
   .main-layout {
-    /* minmax(0, 1fr), not 1fr: a plain 1fr column is never narrower than its widest
-       unwrappable line, and trip/itinerary addresses are nowrap (they end in an
-       ellipsis instead). One long address made the whole page wider than the phone,
-       pushing the search box, the cards' right edge and the Spare badge off screen. */
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
-    align-content: start;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
   #map-pane {
-    grid-column: 1;
-    grid-row: 1;
-    height: min(40vh, 320px);
-    min-height: 220px;
+    order: 1;
+    flex: 0 0 min(38vh, 300px);
+    min-height: 200px;
+    min-width: 0;
   }
   #map {
     min-height: 0;
   }
-  #trip-board {
-    grid-column: 1;
-    grid-row: 2;
-    border-right: none;
-    border-top: 1px solid var(--border);
-    overflow: visible;
-  }
-  #trip-board #trips-list {
+  .mobile-tabs {
+    order: 2;
+    display: flex;
     flex: none;
-    overflow-y: visible;
+    gap: 4px;
+    padding: 6px 8px;
+    background: var(--panel-header-bg);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
   }
+  .mobile-tabs button {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 4px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+    font: 600 0.8rem/1 inherit;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .mobile-tabs button[aria-selected='true'] {
+    background: var(--accent-label);
+    border-color: var(--accent-label);
+    color: #fff;
+  }
+  .mobile-tabs .tab-count {
+    margin-left: 0.3em;
+    opacity: 0.8;
+    font-weight: 500;
+  }
+  #trip-board,
   #duty-roster {
-    grid-column: 1;
-    grid-row: 3;
-    border-left: none;
-    border-top: 1px solid var(--border);
-    overflow: visible;
+    order: 3;
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    border: none;
   }
-  #duty-roster #duties-list {
-    flex: none;
-    overflow-y: visible;
+  /* The tab strip already names the panel. */
+  #trip-board h2,
+  #duty-roster h2 {
+    display: none;
+  }
+  .main-layout[data-mobile-tab='trips'] #duty-roster,
+  .main-layout[data-mobile-tab='roster'] #trip-board,
+  .main-layout[data-mobile-tab='map'] #trip-board,
+  .main-layout[data-mobile-tab='map'] #duty-roster {
+    display: none;
+  }
+  .main-layout[data-mobile-tab='map'] #map-pane {
+    flex: 1 1 auto;
   }
 }
 

@@ -59,7 +59,13 @@
       ></button>
     </header>
 
-    <div class="main-layout">
+    <div class="main-layout" data-mobile-tab="trips">
+      <div class="mobile-tabs" role="tablist" aria-label="Panels">
+        <button type="button" role="tab" data-tab="trips" aria-selected="true">Trips<span class="tab-count" id="tab-count-trips"></span></button>
+        <button type="button" role="tab" data-tab="roster" aria-selected="false">Roster<span class="tab-count" id="tab-count-roster"></span></button>
+        <button type="button" role="tab" data-tab="map" aria-selected="false">Map</button>
+      </div>
+
       <section id="trip-board" aria-label="Active trips">
         <h2>Active Trips <span id="trips-updated"></span></h2>
         <div id="trips-list"><div class="no-trips">Panels land in a later pass.</div></div>
@@ -83,6 +89,41 @@
       </div>
     </div>
 
+    <script>
+      // Phone tabs: which panel shows under the map (CSS hides the strip on desktop).
+      (function () {
+        var layout = document.querySelector('.main-layout');
+        var buttons = layout.querySelectorAll('.mobile-tabs button');
+        function show(tab) {
+          layout.setAttribute('data-mobile-tab', tab);
+          buttons.forEach(function (b) {
+            b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false');
+          });
+          try { localStorage.setItem('vandispatch.mobileTab', tab); } catch (e) {}
+          // The map pane changes size: let MapLibre redraw at the new size.
+          requestAnimationFrame(function () { window.dispatchEvent(new Event('resize')); });
+        }
+        buttons.forEach(function (b) {
+          b.addEventListener('click', function () { show(b.dataset.tab); });
+        });
+        var saved = null;
+        try { saved = localStorage.getItem('vandispatch.mobileTab'); } catch (e) {}
+        if (saved === 'trips' || saved === 'roster' || saved === 'map') show(saved);
+        // Counts on the tabs, so the hidden panel still says how much is in it.
+        function count(listId, cardSel, outId) {
+          var list = document.getElementById(listId);
+          var out = document.getElementById(outId);
+          var update = function () {
+            var n = list.querySelectorAll(cardSel).length;
+            out.textContent = n ? n : '';
+          };
+          new MutationObserver(update).observe(list, { childList: true });
+          update();
+        }
+        count('trips-list', '.trip-card', 'tab-count-trips');
+        count('duties-list', '.duty-card', 'tab-count-roster');
+      })();
+    </script>
     <script type="module" src="/livemap-src/apps/vandispatch2.js"></script>
   </body>
 </html>
