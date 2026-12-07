@@ -627,6 +627,29 @@ def _ordered_route_stops(route_id: Any, routes_raw: Optional[List[Dict[str, Any]
         return out
     return []
 
+def _repeat_visit_route_stop_ids(routes_raw: Optional[List[Dict[str, Any]]] = None) -> set:
+    """RouteStopIDs of every stop a route visits more than once (one physical stop, two RouteStopIDs on
+    the same route): Gold Line at the North Grounds Parking Garage since 2026-12-07, one curb for both
+    directions. Arrivals there get a DirectionLabel so pages can tell the two visits apart."""
+    if routes_raw is None:
+        routes_raw = list(getattr(state, "routes_raw", []) or [])
+    out: set = set()
+    for r in routes_raw:
+        if not isinstance(r, dict):
+            continue
+        by_stop: Dict[str, List[str]] = {}
+        for st in r.get("Stops") or []:
+            rsid = st.get("RouteStopID") if st.get("RouteStopID") is not None else st.get("RouteStopId")
+            stop_id = st.get("AddressID") if st.get("AddressID") is not None else st.get("StopID")
+            if rsid is None or stop_id is None:
+                continue
+            by_stop.setdefault(str(stop_id), []).append(str(rsid))
+        for rsids in by_stop.values():
+            if len(set(rsids)) > 1:
+                out.update(rsids)
+    return out
+
+
 def _next_destination_label(route_id: Any, route_stop_id: Any) -> Optional[str]:
     """Walk forward from route_stop_id through its route's loop (wrapping past the
     last stop back to the first) and return the label of the next stop an admin has
@@ -12462,6 +12485,7 @@ async def transloc_stop_arrivals(
     # get_patterns, or Inbound/Outbound as a fallback — see _cat_transloc_shaped_arrivals)
     # and have no RouteStopID, so this loop naturally skips over them.
     if isinstance(data, list):
+        repeat_visits = _repeat_visit_route_stop_ids()
         for entry in data:
             if not isinstance(entry, dict):
                 continue
@@ -12472,6 +12496,10 @@ async def transloc_stop_arrivals(
                 entry.get("RouteStopID") if entry.get("RouteStopID") is not None else entry.get("RouteStopId")
             )
             entry["Destination"] = _next_destination_label(route_id, route_stop_id)
+            # The route stops here more than once (both directions at one curb): pages show
+            # "{route} to {DirectionLabel}" so the two visits read as two rows.
+            if str(route_stop_id) in repeat_visits and entry["Destination"]:
+                entry["DirectionLabel"] = entry["Destination"]
     if eta == "ours" and isinstance(data, list):
         data = await _swap_in_our_etas(data, [s for s in raw_ids if not _is_cat_stop_id(s)])
     return data
@@ -17947,8 +17975,13 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
     for stale in [k for k in _bus_eta_history if k not in seen_keys]:
         del _bus_eta_history[stale]  # bus/stop pair not predicted this round (bus gone, or no estimate)
 
+    repeat_visits = _repeat_visit_route_stop_ids()
     for entry in out.values():
         entry["Times"].sort(key=lambda t: t["Seconds"])
+        if str(entry["RouteStopId"]) in repeat_visits:
+            label = _next_destination_label(entry["RouteId"], entry["RouteStopId"])
+            if label:
+                entry["DirectionLabel"] = label
 
     return {"arrivals": list(out.values()), "generated_at": datetime.now(timezone.utc).isoformat()}
 

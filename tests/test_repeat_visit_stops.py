@@ -43,3 +43,32 @@ def test_stops_at_different_spots_unchanged():
             "b": {"id": "b", "name": "b", "lat": _ll(300, 5)[0], "lon": _ll(300, 5)[1]}}
     out = app_module._ordered_route_stops_with_coords("9", {"9": route}, info, {"9": ["a", "b"]})
     assert [s["id"] for s in out] == ["a", "b"]
+
+
+def test_repeat_visit_route_stop_ids():
+    routes = [
+        {"RouteID": 67, "Stops": [{"RouteStopID": 884, "AddressID": 108}, {"RouteStopID": 1073, "AddressID": 200},
+                                  {"RouteStopID": 893, "AddressID": 24}, {"RouteStopID": 1074, "AddressID": 200}]},
+        {"RouteID": 58, "Stops": [{"RouteStopID": 720, "AddressID": 26}, {"RouteStopID": 1077, "AddressID": 200}]},
+    ]
+    assert app_module._repeat_visit_route_stop_ids(routes) == {"1073", "1074"}
+
+
+def test_arrivals_label_only_the_repeat_visits():
+    import asyncio
+    payload = [
+        {"RouteDescription": "Gold Line", "RouteId": 67, "RouteStopId": 1073, "Times": [{"Seconds": 60}]},
+        {"RouteDescription": "Gold Line", "RouteId": 67, "RouteStopId": 1074, "Times": [{"Seconds": 300}]},
+        {"RouteDescription": "Silver Line", "RouteId": 58, "RouteStopId": 1077, "Times": [{"Seconds": 120}]},
+    ]
+
+    async def fake_get(*args, **kwargs):
+        return [dict(e) for e in payload]
+
+    dests = {"1073": "Barracks", "1074": "Hereford", "1077": "John Paul Jones"}
+    with patch.object(app_module, "_proxy_transloc_get", fake_get), \
+         patch.object(app_module, "_repeat_visit_route_stop_ids", return_value={"1073", "1074"}), \
+         patch.object(app_module, "_next_destination_label", side_effect=lambda r, rs: dests[str(rs)]):
+        out = asyncio.run(app_module.transloc_stop_arrivals(stopIDs="200", stops=None, base_url=None, eta=None))
+    labels = {str(e["RouteStopId"]): e.get("DirectionLabel") for e in out}
+    assert labels == {"1073": "Barracks", "1074": "Hereford", "1077": None}

@@ -355,6 +355,9 @@ async function pollArrivals() {
       next.set(rsid, {
         routeId: String(entry.RouteID ?? entry.RouteId ?? ''),
         routeDescription: entry.RouteDescription || '',
+        // Set only where the route stops here more than once (Gold Line at the
+        // North Grounds Parking Garage: both directions at one curb).
+        directionLabel: entry.DirectionLabel || '',
         color: entry.Color || '',
         secs: secs.slice(0, MAX_ETAS_PER_ROUTE),
       });
@@ -415,7 +418,8 @@ function popupHTML(stop) {
     if (!isRouteShown(m.routeId)) continue;
     const a = arrivals.get(String(m.routeStopId));
     const routeId = a?.routeId || m.routeId;
-    const name = a?.routeDescription || getRouteName(routeId) || `Route ${routeId}`;
+    const baseName = a?.routeDescription || getRouteName(routeId) || `Route ${routeId}`;
+    const name = a?.directionLabel ? `${baseName} to ${a.directionLabel}` : baseName;
     const color = a?.color || getRouteColor(routeId);
     const etas = a && a.secs.length ? a.secs.map(etaLabel).join(', ') : '—';
     // Our own second-opinion ETA (see bus_eta.py) -- keyed the SAME (routeId,

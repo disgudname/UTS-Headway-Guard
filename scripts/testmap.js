@@ -13961,6 +13961,7 @@ TM.registerVisibilityResumeHandler(() => {
                       routeStopId: key,
                       routeDescription: eta.routeDescription,
                       RouteId: eta.RouteId,
+                      routeGroupKey: eta.routeGroupKey,
                       etaMinutes: Number.isFinite(etaMinutes) ? etaMinutes : null,
                       text: typeof eta.text === 'string' ? eta.text : ''
                   });
@@ -14029,7 +14030,7 @@ TM.registerVisibilityResumeHandler(() => {
           const limitedEtas = [];
           const routeCounts = new Map();
           sortedEtas.forEach(eta => {
-              const routeKey = eta.isCat ? (eta.routeKey ?? eta.routeId) : eta.RouteId;
+              const routeKey = eta.isCat ? (eta.routeKey ?? eta.routeId) : (eta.routeGroupKey || eta.RouteId);
               const routeId = String(routeKey || '');
               const count = routeCounts.get(routeId) || 0;
               if (count < 2) {
@@ -15452,10 +15453,16 @@ TM.registerVisibilityResumeHandler(() => {
                       const seconds = Number(time?.Seconds);
                       if (!Number.isFinite(seconds)) return;
                       const etaMinutes = Math.round(seconds / 60);
+                      // DirectionLabel: the route stops here more than once (Gold Line at the
+                      // North Grounds Parking Garage), so each visit is its own row, e.g.
+                      // "Gold Line to Barracks". routeGroupKey keeps the rows apart.
+                      const direction = arrival.DirectionLabel || '';
+                      const routeId = arrival.RouteId ?? arrival.RouteID;
                       allEtas[routeStopId].push({
-                          routeDescription: arrival.RouteDescription === 'Night Pilot' ? arrival.RouteDescription : arrival.RouteDescription,
+                          routeDescription: direction ? `${arrival.RouteDescription} to ${direction}` : arrival.RouteDescription,
                           etaMinutes,
-                          RouteId: arrival.RouteId ?? arrival.RouteID
+                          RouteId: routeId,
+                          routeGroupKey: direction ? `${routeId}|${direction}` : String(routeId ?? '')
                       });
                   });
               });
@@ -17641,7 +17648,7 @@ TM.registerVisibilityResumeHandler(() => {
                       if (!Array.isArray(stopEtas)) return;
                       stopEtas.forEach(eta => {
                           if (!eta) return;
-                          const routeId = String(eta.RouteId || '');
+                          const routeId = String(eta.routeGroupKey || eta.RouteId || '');
                           if (!routeEtaMap.has(routeId)) {
                               routeEtaMap.set(routeId, []);
                           }
