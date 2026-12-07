@@ -14,7 +14,7 @@
 
       /departures?code=NGPG          a /feed-codes code (preferred; repoint without touching the TV)
       /departures?stopIDs=200,16     raw stop IDs (TransLoc and/or CAT)
-      &rows=6                        lines on the board (3-8, default 6)
+      &rows=5                        lines on the board (3-8, default 5)
       &title=North%20Grounds%20Garage   stop name in the header (default: TransLoc's stop name)
       &theme=dark                    white-on-navy instead of the default light board
       &eta=transloc                  TransLoc's ETAs instead of ours
@@ -165,7 +165,7 @@
       line-height: 1.2;
       overflow: hidden;
       display: -webkit-box;
-      -webkit-line-clamp: 2;
+      -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
     }
     .empty {
@@ -278,7 +278,7 @@
       var params = new URLSearchParams(location.search);
       var code = (params.get('code') || '').trim();
       var stopIDs = (params.get('stopIDs') || '').trim();
-      var rowsWanted = Math.min(8, Math.max(3, parseInt(params.get('rows') || '6', 10) || 6));
+      var rowsWanted = Math.min(8, Math.max(3, parseInt(params.get('rows') || '5', 10) || 5));
       var title = params.get('title');
       var eta = params.get('eta') === 'transloc' ? 'transloc' : 'ours';
       var poll = Math.max(5000, parseInt(params.get('poll') || '15000', 10) || 15000);
@@ -402,6 +402,24 @@
         pills.forEach(function (p) { p.style.width = ''; });
         pills.forEach(function (p) { widest = Math.max(widest, p.getBoundingClientRect().width); });
         pills.forEach(function (p) { p.style.width = Math.ceil(widest) + 'px'; });
+        fitText(rowsEl);
+      }
+
+      // A long destination or notice shrinks just enough to fit its line (to 70% at most)
+      // instead of being cut off with an ellipsis.
+      function fitText(rowsEl) {
+        rowsEl.querySelectorAll('.dest, .row.alert .msg').forEach(function (el) {
+          el.style.fontSize = '';
+          var base = parseFloat(getComputedStyle(el).fontSize);
+          var size = base;
+          var over = function () {
+            return el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+          };
+          while (over() && size > base * 0.7) {
+            size -= base * 0.04;
+            el.style.fontSize = size + 'px';
+          }
+        });
       }
 
       function clockText(d) {
