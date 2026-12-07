@@ -728,6 +728,8 @@ body {
   font-size: var(--fs-xs);
   font-weight: 500;
   opacity: 0.75;
+  white-space: normal; /* wrap a long label ("to Cntrl Grnds"), never cut it off */
+  line-height: 1.2;
 }
 
 .ls-eta {
