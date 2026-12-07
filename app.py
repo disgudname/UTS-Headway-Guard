@@ -16779,8 +16779,97 @@ def _ordered_route_stops_with_coords(rid, routes_obj: dict, stop_info: dict, sto
         # A copy, not a mutation of the shared stop_info dict -- the same physical
         # stop can be shared across multiple routes, each with its own arc_pos.
         projected.append((s_pos, {**info, "arc_pos": s_pos}))
+    _spread_repeat_visits(rid, projected, route_obj.poly, route_obj.cum)
     projected.sort(key=lambda x: x[0])
     return [info for _, info in projected]
+
+
+REPEAT_VISIT_SAME_SPOT_M = 10.0   # route stops this close together are one spot the route visits more than once
+REPEAT_VISIT_PASS_MAX_M = 40.0    # a pass of the line within this of the spot counts as a visit
+REPEAT_VISIT_PASS_GAP_M = 100.0   # candidate points further apart than this along the line are separate passes
+
+
+def _line_passes_near(lat: float, lon: float, poly, cum) -> List[float]:
+    """Arc positions of every separate pass of the line within REPEAT_VISIT_PASS_MAX_M of (lat, lon):
+    the nearest point of each run of close segments."""
+    close = []
+    for i in range(len(poly) - 1):
+        alat, alon = poly[i]
+        blat, blon = poly[i + 1]
+        dlat, dlon = blat - alat, blon - alon
+        seg2 = dlat * dlat + dlon * dlon
+        t = 0.0 if seg2 == 0 else max(0.0, min(1.0, ((lat - alat) * dlat + (lon - alon) * dlon) / seg2))
+        dx, dy = ll_to_xy(lat, lon, alat + t * dlat, alon + t * dlon)
+        d = math.hypot(dx, dy)
+        if d <= REPEAT_VISIT_PASS_MAX_M:
+            close.append((cum[i] + t * (cum[i + 1] - cum[i]), d))
+    close.sort()
+    passes: List[Tuple[float, float]] = []  # (arc, dist) of each pass's nearest point
+    last_arc = None
+    for arc, d in close:
+        if last_arc is None or arc - last_arc > REPEAT_VISIT_PASS_GAP_M:
+            passes.append((arc, d))
+        elif d < passes[-1][1]:
+            passes[-1] = (arc, d)
+        last_arc = arc
+    return [arc for arc, _ in passes]
+
+
+def _spread_repeat_visits(rid, projected: list, poly, cum) -> None:
+    """A route that stops at one spot more than once, each visit with its own RouteStopID (Gold Line at
+    the North Grounds Parking Garage since 2026-12-07: one curb, both directions, the bus driving the
+    same way both times) projects every visit onto the same nearest pass, so the engine predicts the
+    second visit as the first. Put each visit on its own pass instead: the pass that comes soonest after
+    the stop TransLoc lists before it. Changes nothing unless the line really passes the spot once per
+    visit. Mutates projected [(arc, info)] in place."""
+    if len(projected) < 3 or not cum:
+        return
+    groups: List[List[int]] = []
+    for i, (_a, info) in enumerate(projected):
+        for g in groups:
+            ref = projected[g[0]][1]
+            dx, dy = ll_to_xy(info["lat"], info["lon"], ref["lat"], ref["lon"])
+            if math.hypot(dx, dy) <= REPEAT_VISIT_SAME_SPOT_M:
+                g.append(i)
+                break
+        else:
+            groups.append([i])
+    groups = [g for g in groups if len(g) > 1]
+    if not groups:
+        return
+    order = [s["route_stop_id"] for s in _ordered_route_stops(rid)]
+    if not order:
+        return
+    pos_in_order = {sid: n for n, sid in enumerate(order)}
+    arc_by_id = {str(info["id"]): arc for arc, info in projected}
+    length = cum[-1]
+    for g in groups:
+        ref = projected[g[0]][1]
+        passes = _line_passes_near(ref["lat"], ref["lon"], poly, cum)
+        if len(passes) < len(g):
+            continue
+        group_ids = {str(projected[i][1]["id"]) for i in g}
+        picks: Dict[int, float] = {}
+        for i in g:
+            sid = str(projected[i][1]["id"])
+            n = pos_in_order.get(sid)
+            if n is None:
+                break
+            prev_arc = None
+            for k in range(1, len(order)):
+                prev_id = order[(n - k) % len(order)]
+                if prev_id not in group_ids and prev_id in arc_by_id:
+                    prev_arc = arc_by_id[prev_id]
+                    break
+            if prev_arc is None:
+                break
+            picks[i] = min(passes, key=lambda a: (a - prev_arc) % length)
+        if len(picks) != len(g) or len(set(picks.values())) != len(g):
+            continue  # can't tell the visits apart: leave the plain projection
+        for i, arc in picks.items():
+            info = projected[i][1]
+            info["arc_pos"] = arc
+            projected[i] = (arc, info)
 
 
 @app.get("/v1/metromap")
