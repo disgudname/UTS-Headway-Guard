@@ -20,12 +20,13 @@ def _epoch(y, mo, d, h, mi, s=0):
 def _patch_data(monkeypatch, blocks, timestops):
     monkeypatch.setattr(uts_blocks, "_blocks", blocks)
     monkeypatch.setattr(uts_blocks, "_timestops", timestops)
-    stop_id_to_code = {
-        (str(route_id), str(stop_id)): code
-        for code, by_route in timestops.items()
-        for route_id, stop_id in by_route.items()
-    }
+    stop_id_to_code, codes = {}, {}
+    for code, by_route in timestops.items():
+        for route_id, stop_id in by_route.items():
+            stop_id_to_code.setdefault((str(route_id), str(stop_id)), code)
+            codes.setdefault((str(route_id), str(stop_id)), set()).add(code)
     monkeypatch.setattr(uts_blocks, "_stop_id_to_code", stop_id_to_code)
+    monkeypatch.setattr(uts_blocks, "_stop_id_to_codes", {k: frozenset(v) for k, v in codes.items()})
 
 
 # A Monday-Friday block that visits code "AAA" every 20 minutes starting 8:00am,
@@ -542,3 +543,24 @@ def test_a_broken_service_calendar_falls_back_to_the_regular_schedule(monkeypatc
 
     monkeypatch.setattr(uts_blocks, "_service_level_fn", boom)
     assert uts_blocks.scheduled_hold_epoch("57", "820", "[09]", _mon(19, 12)) == _mon(19, 15)
+
+
+def test_two_codes_for_one_stop_match_either_sheet_code(monkeypatch):
+    # Silver Line 2026-12-07: MCQ moved to the garage and NGG was added for the same stop. The sheets still say MCQ.
+    # With one code per stop the later one (NGG) won and the garage hold was never found.
+    blocks = {"[13]": {"route_ids": ["58"], "weekday_groups": [{"weekdays": [0], "stops": [[47700, "MCQ"]]}]}}
+    _patch_data(monkeypatch, blocks, {"MCQ": {"58": "1077"}, "NGG": {"58": "1077"}})
+    ts = _epoch(2026, 12, 7, 13, 12)  # a Monday, 13:12; the sheet says 13:15
+    assert uts_blocks.timestop_codes_for_stop("58", "1077") == {"MCQ", "NGG"}
+    assert uts_blocks.scheduled_hold_epoch("58", "1077", "[13]", ts) == _epoch(2026, 12, 7, 13, 15)
+    assert uts_blocks.next_scheduled_arrival_epoch("58", "1077", ts) == _epoch(2026, 12, 7, 13, 15)
+    assert uts_blocks.best_matching_block("58", "1077", ts) == "[13]"
+    assert uts_blocks.is_timestop_at("58", "1077", ts)
+    # And a reissued sheet that says NGG matches too.
+    blocks["[13]"]["weekday_groups"][0]["stops"] = [[47700, "NGG"]]
+    assert uts_blocks.scheduled_hold_epoch("58", "1077", "[13]", ts) == _epoch(2026, 12, 7, 13, 15)
+
+
+def test_live_config_silver_garage_resolves_to_both_codes():
+    uts_blocks._load()
+    assert {"MCQ", "NGG"} <= uts_blocks.timestop_codes_for_stop("58", "1077")

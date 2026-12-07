@@ -110,20 +110,27 @@ EARLY_FIRST_MATCH_LIMIT_S = 15 * 60.0
 _blocks: Dict[str, Dict] = {}
 _timestops: Dict[str, Dict[str, str]] = {}  # code -> {route_id: stop_id}
 _stop_id_to_code: Dict[Tuple[str, str], str] = {}  # (route_id, stop_id) -> code
+# (route_id, stop_id) -> every code mapped to it. Two codes can name one stop: Silver Line's MCQ moved to the garage
+# on 2026-12-07 and got an NGG alias for when the sheets are reissued. A one-code map kept the last (NGG), the sheets
+# still say MCQ, and Silver's garage hold vanished from the ETAs for a whole day.
+_stop_id_to_codes: Dict[Tuple[str, str], frozenset] = {}
 _landmarks: Dict[str, Dict[str, str]] = {}  # code -> {route_id: stop_id}; NOT timestops, only out-of-service cut-offs
 _evening_pairs: Dict[str, Dict] = {}  # pre-6PM route id -> {"to": post-6PM route id, "served_names": [stop names]}
 
 
 def _load() -> None:
-    global _blocks, _timestops, _stop_id_to_code, _landmarks, _evening_pairs
+    global _blocks, _timestops, _stop_id_to_code, _stop_id_to_codes, _landmarks, _evening_pairs
     _landmarks = json.loads(_LANDMARKS_PATH.read_text(encoding="utf-8")) if _LANDMARKS_PATH.exists() else {}
     _blocks = json.loads(_BLOCKS_PATH.read_text(encoding="utf-8")).get("blocks", {}) if _BLOCKS_PATH.exists() else {}
     _timestops = json.loads(_TIMESTOPS_PATH.read_text(encoding="utf-8")) if _TIMESTOPS_PATH.exists() else {}
-    _stop_id_to_code = {
-        (str(route_id), str(stop_id)): code
-        for code, by_route in _timestops.items()
-        for route_id, stop_id in by_route.items()
-    }
+    _stop_id_to_code = {}
+    codes: Dict[Tuple[str, str], set] = {}
+    for code, by_route in _timestops.items():
+        for route_id, stop_id in by_route.items():
+            key = (str(route_id), str(stop_id))
+            _stop_id_to_code.setdefault(key, code)  # the first listed code
+            codes.setdefault(key, set()).add(code)
+    _stop_id_to_codes = {key: frozenset(c) for key, c in codes.items()}
     _evening_pairs = (
         json.loads(_EVENING_STOPS_PATH.read_text(encoding="utf-8")).get("pairs", {})
         if _EVENING_STOPS_PATH.exists() else {}
@@ -136,6 +143,15 @@ _load()
 def timestop_code_for_stop(route_id: str, stop_id: str) -> Optional[str]:
     """Is (route_id, stop_id) a mapped timestop? Returns its code, or None."""
     return _stop_id_to_code.get((str(route_id), str(stop_id)))
+
+
+def timestop_codes_for_stop(route_id: str, stop_id: str) -> frozenset:
+    """Every code that names (route_id, stop_id), empty if it is not a timestop. Match sheet entries against this,
+    not the single code, so a stop with an alias (MCQ / NGG at the garage) matches whichever the sheet uses."""
+    code = timestop_code_for_stop(route_id, stop_id)
+    if code is None:
+        return frozenset()
+    return _stop_id_to_codes.get((str(route_id), str(stop_id)), frozenset()) | {code}
 
 
 # date -> "recess" on a Recess Service day (fall break etc.), else None. Set by app.py from the UTS service calendar
@@ -198,8 +214,8 @@ def scheduled_hold_epoch(
     time to plausibly be the same lap (see MATCH_TOLERANCE_S)."""
     if not block_id:
         return None
-    code = timestop_code_for_stop(route_id, stop_id)
-    if code is None:
+    codes = timestop_codes_for_stop(route_id, stop_id)
+    if not codes:
         return None
     block = _blocks.get(block_id)
     if not block:
@@ -218,7 +234,7 @@ def scheduled_hold_epoch(
         at = day_clock(d)
         for group in _groups_for_day(block, d):
             for time_s, entry_code in group.get("stops", []):
-                if entry_code != code:
+                if entry_code not in codes:
                     continue
                 epoch = at(time_s)
                 if abs(epoch - reference_ts) > MATCH_TOLERANCE_S:
@@ -250,8 +266,8 @@ def next_scheduled_arrival_epoch(route_id: str, stop_id: str, after_ts: float) -
     after after_ts, regardless of which block -- the UTS analogue of
     cat_gtfs.scheduled_departures_s, used as trip_planner.py's scheduled-wait
     fallback when no live data exists (see _ride_leg)."""
-    code = timestop_code_for_stop(route_id, stop_id)
-    if code is None:
+    codes = timestop_codes_for_stop(route_id, stop_id)
+    if not codes:
         return None
     local_dt = datetime.fromtimestamp(after_ts, tz=NY_TZ)
     best: Optional[float] = None
@@ -263,7 +279,7 @@ def next_scheduled_arrival_epoch(route_id: str, stop_id: str, after_ts: float) -
                 continue
             for group in _groups_for_day(block, d):
                 for time_s, entry_code in group.get("stops", []):
-                    if entry_code != code:
+                    if entry_code not in codes:
                         continue
                     epoch = at(time_s)
                     if epoch >= after_ts and (best is None or epoch < best):
@@ -304,8 +320,8 @@ def best_matching_block(route_id: str, stop_id: str, reference_ts: float) -> Opt
     block's next lap ~20-40 minutes later every time and misread normal
     headway as an enormous "hold". None if stop_id isn't a mapped timestop, or
     nothing scheduled is within MATCH_TOLERANCE_S of reference_ts."""
-    code = timestop_code_for_stop(route_id, stop_id)
-    if code is None:
+    codes = timestop_codes_for_stop(route_id, stop_id)
+    if not codes:
         return None
     local_dt = datetime.fromtimestamp(reference_ts, tz=NY_TZ)
     best_block: Optional[str] = None
@@ -318,7 +334,7 @@ def best_matching_block(route_id: str, stop_id: str, reference_ts: float) -> Opt
                 continue
             for group in _groups_for_day(block, d):
                 for time_s, entry_code in group.get("stops", []):
-                    if entry_code != code:
+                    if entry_code not in codes:
                         continue
                     epoch = at(time_s)
                     diff = abs(epoch - reference_ts)
@@ -390,14 +406,14 @@ def is_timestop_at(route_id: str, stop_id: str, when: float) -> bool:
     that code within ACTIVE_TIMESTOP_WINDOW_S of `when`. Time is read as America/New_York
     local time and also checks the previous day's schedule, whose entries run past midnight
     (Night Pilot), the same way scheduled_hold_epoch does."""
-    code = timestop_code_for_stop(route_id, stop_id)
-    if code is None:
+    codes = timestop_codes_for_stop(route_id, stop_id)
+    if not codes:
         return False
     idx = _visit_index()
     local = datetime.fromtimestamp(when, tz=NY_TZ)
     seconds = local.hour * 3600 + local.minute * 60 + local.second
     weekday = local.weekday()
-    for route_key in (str(route_id), "*"):
+    for route_key, code in ((r, c) for r in (str(route_id), "*") for c in codes):
         by_weekday = idx.get((route_key, code))
         if not by_weekday:
             continue
