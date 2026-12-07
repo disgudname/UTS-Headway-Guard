@@ -6397,6 +6397,16 @@ async def startup():
                                 trip_planner_history.set_stop_addresses(stop_addresses)
                             tracker_ref = getattr(app.state, "headway_tracker", None)
                             if tracker_ref is not None:
+                                # Route stop order tells the two visits of a route to one stop apart
+                                # (Gold Line at the garage, 1073 vs 1074).
+                                route_orders: Dict[Any, List[Any]] = {}
+                                for r in list(routes_raw or []) + list(routes_catalog or []):
+                                    if isinstance(r, dict) and r.get("RouteID") is not None:
+                                        route_orders.setdefault(r.get("RouteID"), [
+                                            st.get("RouteStopID") for st in (r.get("Stops") or [])
+                                            if isinstance(st, dict) and st.get("RouteStopID") is not None
+                                        ])
+                                tracker_ref.set_route_stop_orders(route_orders)
                                 if stops:
                                     tracker_ref.update_stops(stops)
                                 else:

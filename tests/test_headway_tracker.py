@@ -462,3 +462,61 @@ def test_next_stop_200m_on_still_logged_when_its_first_bubble_was_missed():
     tracker.process_snapshots(_snap(0.0018, 50))
     arrivals = [(e.stop_id, e.arrival_type) for e in storage.events if e.event_type == "arrival"]
     assert arrivals == [("A", "stopped"), ("B", "route_activation")]
+
+
+def test_route_visiting_one_stop_twice_logs_each_visit_under_its_own_route_stop_id():
+    # Gold Line at the North Grounds Parking Garage: one physical stop (AddressID 200), two
+    # RouteStopIDs on the same route (1073 toward Barracks after JPJ West, 1074 toward Grounds
+    # after Faulkner Apts SB). The visit is chosen from the bus's previous stop on the route.
+    def visit(stop_id, name, first_lon):
+        entry = _stop_at(stop_id, 0.0, first_lon)
+        entry["AddressID"] = "200"
+        entry["ApproachSets"][0]["name"] = name
+        return entry
+
+    stops = [
+        _stop_at("A", -0.003, -0.0036),
+        visit("G1", "from west", -0.0006),
+        _stop_at("B", 0.003, 0.0036),
+        visit("G2", "from east", 0.0006),
+    ]
+    storage = MemoryHeadwayStorage()
+    tracker = HeadwayTracker(storage=storage)
+    tracker.set_route_stop_orders({"R1": ["A", "G1", "X", "B", "G2"]})
+    tracker.update_stops(stops)
+
+    t = 0
+    def drive(*lons):
+        nonlocal t
+        for lon in lons:
+            tracker.process_snapshots(_snap(lon, t))
+            t += 10
+
+    drive(-0.0036, -0.003, -0.003, -0.0018)      # stop at A, leave east
+    drive(-0.0006, 0.0, 0.0, 0.0012)             # stop at the garage, leave east
+    drive(0.0036, 0.003, 0.003, 0.0018)          # turn around: stop at B, leave west
+    drive(0.0006, 0.0, 0.0, -0.0012)             # garage again, leave west
+
+    logged = [(e.event_type, e.stop_id) for e in storage.events]
+    assert logged == [
+        ("arrival", "A"), ("departure", "A"),
+        ("arrival", "G1"), ("departure", "G1"),
+        ("arrival", "B"), ("departure", "B"),
+        ("arrival", "G2"), ("departure", "G2"),
+    ]
+
+
+def test_route_stop_choice_falls_back_without_a_known_previous_stop():
+    tracker = HeadwayTracker(storage=MemoryHeadwayStorage())
+    tracker.set_route_stop_orders({"R1": ["A", "G1", "B", "G2"]})
+    entry1 = _stop_at("G1", 0.0, -0.0006)
+    entry2 = _stop_at("G2", 0.0, 0.0006)
+    entry1["AddressID"] = entry2["AddressID"] = "200"
+    tracker.update_stops([entry1, entry2])
+    point = tracker.stops[0]
+    assert point.route_stop_candidates["R1"] == ["G1", "G2"]
+    assert tracker._route_stop_id_for("bus", point, point.stop_id, "R1") == "G2"  # old behaviour
+    tracker.last_route_stop[("bus", "R1")] = "A"
+    assert tracker._route_stop_id_for("bus", point, point.stop_id, "R1") == "G1"
+    tracker.last_route_stop[("bus", "R1")] = "B"
+    assert tracker._route_stop_id_for("bus", point, point.stop_id, "R1") == "G2"

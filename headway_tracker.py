@@ -99,6 +99,11 @@ class StopPoint:
     # use this map (falling back to `stop_id`) so historical per-route stop IDs actually
     # match what trip_planner.py's per-route graphs use.
     route_stop_ids: Dict[str, str] = field(default_factory=dict)
+    # Every RouteStopID a route has at this location, in the order seen. Usually one; two
+    # when a route stops here twice per loop (Gold Line at the North Grounds Parking Garage,
+    # once toward Barracks and once toward Grounds). The tracker then picks the visit from
+    # the bus's previous stop on that route (see HeadwayTracker._route_stop_id_for).
+    route_stop_candidates: Dict[str, List[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -201,6 +206,14 @@ class HeadwayTracker:
         self.recent_arrival_points: Dict[str, List[Tuple[datetime, float, float]]] = {}  # vid -> [(time, stop lat, stop lon)]
         self.last_vehicle_departure: Dict[Tuple[str, str, Optional[str]], datetime] = {}
 
+        # Telling apart two visits of one route to the same physical stop (see
+        # StopPoint.route_stop_candidates): each route's RouteStopIDs in TransLoc order, the
+        # RouteStopID of each bus's last arrival on a route, and the RouteStopID chosen for
+        # each open visit so its departure is logged under the same one.
+        self.route_stop_orders: Dict[str, List[str]] = {}
+        self.last_route_stop: Dict[Tuple[str, str], str] = {}  # (vid, route_id) -> RouteStopID
+        self.visit_route_stop: Dict[Tuple[str, str, str], str] = {}  # (vid, stop_id, route_id) -> RouteStopID
+
         # Diagnostics
         self.recent_stop_association_failures: deque = deque(maxlen=25)
         self.recent_snapshot_diagnostics: deque = deque(maxlen=50)
@@ -214,6 +227,49 @@ class HeadwayTracker:
             f"[headway] tracker initialized routes={sorted(self.tracked_route_ids) if self.tracked_route_ids else 'all'} "
             f"stops={sorted(self.tracked_stop_ids) if self.tracked_stop_ids else 'all'}"
         )
+
+    def set_route_stop_orders(self, orders: Dict[Any, Iterable[Any]]) -> None:
+        """Each route's RouteStopIDs in the order TransLoc lists them (one loop)."""
+        cleaned: Dict[str, List[str]] = {}
+        for rid, ids in (orders or {}).items():
+            rid_s = self._normalize_id(rid)
+            if rid_s is None:
+                continue
+            seq = [str(i) for i in ids if i is not None]
+            if seq:
+                cleaned[rid_s] = seq
+        self.route_stop_orders = cleaned
+
+    def _route_stop_id_for(
+        self, vid: str, stop_point: Optional[StopPoint], stop_id: str, route_id: Optional[str]
+    ) -> str:
+        """The RouteStopID to record for this route's arrival at a physical stop.
+
+        A route that stops here once has one answer. A route that stops here twice gets the
+        visit that comes soonest after the bus's last logged stop on that route, in TransLoc's
+        stop order (JPJ West -> garage toward Barracks; Faulkner Apts SB -> garage toward
+        Grounds). Without a usable previous stop, the old answer (the last one listed) stands.
+        """
+        if stop_point is None or not route_id:
+            return stop_id
+        fallback = stop_point.route_stop_ids.get(route_id, stop_id)
+        candidates = stop_point.route_stop_candidates.get(route_id) or []
+        if len(candidates) < 2:
+            return fallback
+        order = self.route_stop_orders.get(route_id) or []
+        prev = self.last_route_stop.get((vid, route_id))
+        if not order or prev not in order:
+            return fallback
+        n = len(order)
+        i_prev = order.index(prev)
+        best: Optional[Tuple[int, str]] = None
+        for cand in candidates:
+            if cand not in order:
+                continue
+            steps = (order.index(cand) - i_prev) % n
+            if best is None or steps < best[0]:
+                best = (steps, cand)
+        return best[1] if best else fallback
 
     def update_stops(self, stops: Iterable[dict]) -> None:
         """Update the list of stops from TransLoc data."""
@@ -277,6 +333,7 @@ class HeadwayTracker:
                     "address_ids": set(),
                     "stop_name": stop_name,  # Use the first non-empty name we see
                     "route_stop_ids": {},
+                    "route_stop_candidates": {},
                 }
                 address_groups.append(group)
                 latlon_index[latlon_key] = group
@@ -299,6 +356,9 @@ class HeadwayTracker:
             # single "first stop_id we see", this is precise per route, not lossy.
             for rid in route_ids:
                 group["route_stop_ids"][rid] = str(stop_id)
+                candidates = group["route_stop_candidates"].setdefault(rid, [])
+                if str(stop_id) not in candidates:
+                    candidates.append(str(stop_id))
 
             # Merge approach sets (avoid duplicates)
             if approach_sets:
@@ -324,6 +384,9 @@ class HeadwayTracker:
                     address_ids=set(address_ids),
                     stop_name=data.get("stop_name"),
                     route_stop_ids=dict(data.get("route_stop_ids") or {}),
+                    route_stop_candidates={
+                        rid: list(ids) for rid, ids in (data.get("route_stop_candidates") or {}).items()
+                    },
                 )
             )
 
@@ -802,16 +865,27 @@ class HeadwayTracker:
         Args:
             arrival_type: "stopped" if bus stopped in final bubble, "passthrough" if it passed through
         """
-        # Check for duplicate
-        arrival_key = (vid, stop_id, route_id)
-        prev_arrival = self.last_vehicle_arrival.get(arrival_key)
-        prev_departure = self.last_vehicle_departure.get(arrival_key)
+        # This route's own RouteStopID here. `stop_id` is the merged physical-location ID
+        # (lookup/dedup keys); the event records the route's RouteStopID, which for a stop the
+        # route visits twice depends on where the bus came from. Otherwise a shared stop
+        # silently corrupts the historical hop-time model's per-route bucket keys
+        # (see trip_planner_history.py).
+        stop_point = self.stop_lookup.get(stop_id)
+        emitted_stop_id = self._route_stop_id_for(vid, stop_point, stop_id, route_id)
+        repeat_visit = bool(
+            stop_point and route_id and len(stop_point.route_stop_candidates.get(route_id) or []) > 1
+        )
+        if route_id:
+            self.last_route_stop[(vid, route_id)] = emitted_stop_id
+            self.visit_route_stop[(vid, stop_id, route_id)] = emitted_stop_id
+        # Headways at a twice-visited stop are per visit (per direction), not both mixed.
+        headway_stop_id = emitted_stop_id if repeat_visit else stop_id
 
         # Calculate headways
-        headway_aa, headway_da = self._calculate_headways(route_id, stop_id, timestamp)
+        headway_aa, headway_da = self._calculate_headways(route_id, headway_stop_id, timestamp)
 
         # Update tracking
-        self._update_arrival_tracking(vid, stop_id, route_id, timestamp)
+        self._update_arrival_tracking(vid, headway_stop_id, route_id, timestamp)
 
         # Look up enrichment data
         route_name = self.route_name_lookup(route_id) if self.route_name_lookup else None
@@ -820,17 +894,8 @@ class HeadwayTracker:
             block = self.vehicle_block_lookup(vid)
 
         # Get stop info from lookup
-        stop_point = self.stop_lookup.get(stop_id)
         address_id = stop_point.address_id if stop_point else None
         stop_name = stop_point.stop_name if stop_point else None
-        # `stop_id` here is the merged physical-location ID (used above for lookup/dedup/
-        # headway-calc keys). The ID actually recorded on the event should be this route's
-        # own RouteStopID at that location, not whichever route's ID the merge happened to
-        # keep -- otherwise a shared stop silently corrupts the historical hop-time model's
-        # per-route bucket keys (see trip_planner_history.py).
-        emitted_stop_id = stop_id
-        if stop_point and route_id:
-            emitted_stop_id = stop_point.route_stop_ids.get(route_id, stop_id)
 
         print(f"[headway] arrival: vehicle={vid} stop={stop_id} route={route_id} block={block} type={arrival_type}")
 
@@ -861,8 +926,18 @@ class HeadwayTracker:
         dwell_seconds: Optional[float],
     ) -> HeadwayEvent:
         """Create a departure event and update tracking."""
+        stop_point = self.stop_lookup.get(stop_id)
+        emitted_stop_id = stop_id
+        if stop_point and route_id:
+            emitted_stop_id = self.visit_route_stop.pop(
+                (vid, stop_id, route_id), None
+            ) or self._route_stop_id_for(vid, stop_point, stop_id, route_id)
+        repeat_visit = bool(
+            stop_point and route_id and len(stop_point.route_stop_candidates.get(route_id) or []) > 1
+        )
+
         # Update tracking
-        self._update_departure_tracking(vid, stop_id, route_id, timestamp)
+        self._update_departure_tracking(vid, emitted_stop_id if repeat_visit else stop_id, route_id, timestamp)
 
         # Look up enrichment data
         route_name = self.route_name_lookup(route_id) if self.route_name_lookup else None
@@ -871,12 +946,8 @@ class HeadwayTracker:
             block = self.vehicle_block_lookup(vid)
 
         # Get stop info from lookup
-        stop_point = self.stop_lookup.get(stop_id)
         address_id = stop_point.address_id if stop_point else None
         stop_name = stop_point.stop_name if stop_point else None
-        emitted_stop_id = stop_id
-        if stop_point and route_id:
-            emitted_stop_id = stop_point.route_stop_ids.get(route_id, stop_id)
 
         print(f"[headway] departure: vehicle={vid} stop={stop_id} dwell={dwell_seconds:.1f}s block={block}" if dwell_seconds else f"[headway] departure: vehicle={vid} stop={stop_id} block={block}")
 
