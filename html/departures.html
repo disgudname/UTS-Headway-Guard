@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Departures</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" href="/media/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@500;600;700;800&display=swap" />
+  <!--
+    Departures board for a TV (16:9), read from across a room. One line per arrival,
+    soonest first. Everything is sized in vh so it scales to any screen.
+
+      /departures?code=NGPG          a /feed-codes code (preferred; repoint without touching the TV)
+      /departures?stopIDs=200,16     raw stop IDs (TransLoc and/or CAT)
+      &rows=6                        lines on the board (3-8, default 6)
+      &title=North%20Grounds%20Garage   stop name in the header (default: TransLoc's stop name)
+      &theme=dark                    white-on-navy instead of the default light board
+      &eta=transloc                  TransLoc's ETAs instead of ours
+      &poll=15000                    ms between fetches
+
+    Data: /v1/transloc/stop_arrivals (same as /countdown); an active notice for the stop
+    (/v1/transloc/stop_alert) takes the bottom line.
+  -->
+  <style>
+    :root {
+      --bg: #f4f5f7;
+      --board: #ffffff;
+      --text: #141a2e;
+      --muted: #5b6275;
+      --rule: #d9dce3;
+      --head-bg: #232d4b;
+      --head-text: #ffffff;
+      --accent: #e57200;
+      --alert-bg: #fff4e5;
+      --alert-text: #3b2400;
+    }
+    body.dark {
+      --bg: #0b1020;
+      --board: #141b33;
+      --text: #ffffff;
+      --muted: #a9b0c4;
+      --rule: #2b3557;
+      --head-bg: #232d4b;
+      --alert-bg: #3a2408;
+      --alert-text: #ffe2bf;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Libre Franklin', 'Franklin Gothic', Helvetica, Arial, sans-serif;
+      overflow: hidden;
+      cursor: none;
+    }
+    .board {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--board);
+    }
+    header {
+      flex: 0 0 13vh;
+      display: flex;
+      align-items: center;
+      gap: 3vh;
+      padding: 0 4vh;
+      background: var(--head-bg);
+      color: var(--head-text);
+      border-bottom: 1.2vh solid var(--accent);
+    }
+    header h1 {
+      font-size: 7vh;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    header .stop {
+      flex: 1;
+      min-width: 0;
+      font-size: 3.6vh;
+      font-weight: 600;
+      opacity: 0.85;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    header .clock {
+      font-size: 6.4vh;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    #rows {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .row {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      gap: 3.5vh;
+      padding: 0 4vh;
+      border-bottom: 0.3vh solid var(--rule);
+    }
+    .row:last-child { border-bottom: none; }
+    .pill {
+      flex: none;
+      min-width: 22vh;
+      padding: 0.9vh 2.4vh;
+      border-radius: 1.6vh;
+      font-size: var(--pill-fs, 4.6vh);
+      font-weight: 800;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .dest {
+      flex: 1;
+      min-width: 0;
+      font-size: var(--row-fs, 6vh);
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dest .to { font-weight: 500; color: var(--muted); }
+    .eta {
+      flex: none;
+      min-width: 16vh;
+      text-align: right;
+      line-height: 1;
+    }
+    .eta .num {
+      display: block;
+      font-size: var(--eta-fs, 8vh);
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .eta .unit {
+      display: block;
+      font-size: 3.2vh;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 0.3vh;
+    }
+    .eta.now .num { color: var(--accent); }
+    .row.alert {
+      background: var(--alert-bg);
+      color: var(--alert-text);
+      gap: 3vh;
+    }
+    .row.alert svg { flex: none; width: 7vh; height: 7vh; }
+    .row.alert .msg {
+      flex: 1;
+      min-width: 0;
+      font-size: var(--alert-fs, 3.8vh);
+      font-weight: 700;
+      line-height: 1.2;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .empty {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 5vh;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .stale {
+      position: absolute;
+      right: 2vh;
+      bottom: 1.4vh;
+      font-size: 2vh;
+      color: var(--muted);
+      display: none;
+    }
+    body.is-stale .stale { display: block; }
+  </style>
+</head>
+<body>
+  <div class="board">
+    <header>
+      <h1>Departures</h1>
+      <div class="stop" id="stop"></div>
+      <div class="clock" id="clock"></div>
+    </header>
+    <div id="rows"><div class="empty">Loading…</div></div>
+    <div class="stale" id="stale">Times may be out of date</div>
+  </div>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var code = (params.get('code') || '').trim();
+      var stopIDs = (params.get('stopIDs') || '').trim();
+      var rowsWanted = Math.min(8, Math.max(3, parseInt(params.get('rows') || '6', 10) || 6));
+      var title = params.get('title');
+      var eta = params.get('eta') === 'transloc' ? 'transloc' : 'ours';
+      var poll = Math.max(5000, parseInt(params.get('poll') || '15000', 10) || 15000);
+      if (params.get('theme') === 'dark') document.body.classList.add('dark');
+
+      // Type scales with the number of lines so 8 lines still fit and 4 lines get bigger.
+      var scale = 6 / rowsWanted;
+      var root = document.documentElement.style;
+      root.setProperty('--row-fs', (6 * Math.min(scale, 1.25)).toFixed(2) + 'vh');
+      root.setProperty('--eta-fs', (8 * Math.min(scale, 1.25)).toFixed(2) + 'vh');
+      root.setProperty('--pill-fs', (4.6 * Math.min(scale, 1.25)).toFixed(2) + 'vh');
+      root.setProperty('--alert-fs', (3.8 * Math.min(scale, 1.2)).toFixed(2) + 'vh');
+
+      var arrivalsUrl = code
+        ? '/v1/transloc/stop_arrivals/' + encodeURIComponent(code) + '?eta=' + eta
+        : stopIDs
+          ? '/v1/transloc/stop_arrivals?stopIDs=' + encodeURIComponent(stopIDs) + '&eta=' + eta
+          : null;
+      var alertUrl = arrivalsUrl && arrivalsUrl.replace('stop_arrivals', 'stop_alert').replace(/[?&]eta=\w+/, '');
+
+      var arrivals = [];      // [{route, color, dest, seconds}] as of fetchedAt
+      var fetchedAt = 0;
+      var alertText = null;
+      var stopName = '';
+
+      function esc(s) {
+        return String(s).replace(/[&<>"]/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+      }
+
+      // Black or white text on a route color, whichever reads better.
+      function textOn(hex) {
+        var m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+        if (!m) return '#fff';
+        var n = parseInt(m[1], 16);
+        var lum = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+        return lum > 0.6 ? '#141a2e' : '#ffffff';
+      }
+
+      function normalize(data) {
+        var out = [];
+        (Array.isArray(data) ? data : []).forEach(function (r) {
+          if (!stopName && r.StopDescription) stopName = r.StopDescription;
+          var dest = r.DirectionLabel || r.Destination || '';
+          (r.Times || []).forEach(function (t) {
+            var arriving = !!t.IsArriving || String(t.Text || '').trim().toLowerCase() === 'arriving';
+            out.push({
+              route: r.RouteDescription || 'Route',
+              color: r.Color || '#808080',
+              dest: dest,
+              seconds: arriving ? 0 : Math.max(0, Number(t.Seconds) || 0),
+            });
+          });
+        });
+        out.sort(function (a, b) { return a.seconds - b.seconds; });
+        return out;
+      }
+
+      var ALERT_ICON =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">' +
+        '<path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5" stroke-linecap="round"/><circle cx="12" cy="18" r="0.6" fill="currentColor"/></svg>';
+
+      function render() {
+        var rowsEl = document.getElementById('rows');
+        var elapsed = fetchedAt ? (Date.now() - fetchedAt) / 1000 : 0;
+        var lines = alertText ? rowsWanted - 1 : rowsWanted;
+        var shown = arrivals
+          .map(function (a) { return { a: a, s: a.seconds - elapsed }; })
+          .filter(function (x) { return x.s > -60; })   // a bus that should have come a minute ago is gone
+          .slice(0, lines);
+
+        document.getElementById('stop').textContent = title || stopName;
+
+        if (!arrivalsUrl) {
+          rowsEl.innerHTML = '<div class="empty">Add ?code= or ?stopIDs= to the address</div>';
+          return;
+        }
+        if (!fetchedAt) return;
+
+        var html = shown.map(function (x) {
+          var mins = Math.floor(Math.max(0, x.s) / 60);
+          var now = mins < 1;
+          var label = x.a.route;
+          var dest = x.a.dest
+            ? '<span class="to">to </span>' + esc(x.a.dest)
+            : esc(x.a.route);
+          return '<div class="row">' +
+            '<span class="pill" style="background:' + esc(x.a.color) + ';color:' + textOn(x.a.color) + '">' + esc(label) + '</span>' +
+            '<span class="dest">' + dest + '</span>' +
+            '<span class="eta' + (now ? ' now' : '') + '"><span class="num">' + (now ? 'Now' : mins) + '</span>' +
+            (now ? '' : '<span class="unit">min</span>') + '</span>' +
+            '</div>';
+        }).join('');
+
+        if (!shown.length) {
+          html = '<div class="empty">No departures in the next while</div>';
+        } else {
+          // Keep every line the same height: pad with blank lines up to the board size.
+          for (var i = shown.length; i < lines; i++) html += '<div class="row"></div>';
+        }
+        if (alertText) {
+          html += '<div class="row alert">' + ALERT_ICON + '<span class="msg">' + esc(alertText) + '</span></div>';
+        }
+        rowsEl.innerHTML = html;
+        // Every pill as wide as the widest, so the destinations line up in one column.
+        var pills = rowsEl.querySelectorAll('.pill');
+        var widest = 0;
+        pills.forEach(function (p) { p.style.width = ''; });
+        pills.forEach(function (p) { widest = Math.max(widest, p.getBoundingClientRect().width); });
+        pills.forEach(function (p) { p.style.width = Math.ceil(widest) + 'px'; });
+      }
+
+      function tickClock() {
+        document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {
+          hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
+        });
+      }
+
+      function refresh() {
+        if (!arrivalsUrl) { render(); return; }
+        fetch(arrivalsUrl, { cache: 'no-store' })
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (data) {
+            arrivals = normalize(data);
+            fetchedAt = Date.now();
+            document.body.classList.remove('is-stale');
+            render();
+          })
+          .catch(function (err) {
+            console.error('[departures] arrivals fetch failed', err);
+            // Keep counting down the last good times; say so once they are 2 minutes old.
+            if (fetchedAt && Date.now() - fetchedAt > 120000) document.body.classList.add('is-stale');
+          });
+        fetch(alertUrl, { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : { alert: null }; })
+          .then(function (d) { alertText = (d && d.alert) || null; render(); })
+          .catch(function () { /* no alert line this time */ });
+      }
+
+      tickClock();
+      setInterval(tickClock, 1000);
+      setInterval(render, 5000);   // minutes count down between fetches
+      refresh();
+      setInterval(refresh, poll);
+      // The pill widths depend on the web font: line them up again once it has loaded.
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(render);
+    })();
+  </script>
+</body>
+</html>

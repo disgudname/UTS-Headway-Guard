@@ -2478,6 +2478,7 @@ RADAR_HTML = _load_html("radar.html")
 EINK_BLOCK_HTML = _load_html("eink-block.html")
 STOP_APPROACH_HTML = _load_html("stop-approach.html")
 COUNTDOWN_HTML = _load_html("countdown.html")
+DEPARTURES_HTML = _load_html("departures.html")
 ONBOARD_HTML = _load_html("onboard.html")
 WEATHER_HTML = _load_html("weather.html")
 WEATHERCLOCK_HTML = _load_html("weatherclock.html")
@@ -15377,6 +15378,12 @@ async def eink_block_page():
 @app.get("/countdown")
 async def countdown_page():
     return HTMLResponse(COUNTDOWN_HTML)
+
+
+@app.get("/departures")
+async def departures_page():
+    """TV departures board (html/departures.html): one line per arrival, read from a distance."""
+    return HTMLResponse(DEPARTURES_HTML)
 
 @app.get("/onboard")
 async def onboard_page():
