@@ -12690,13 +12690,25 @@ async def _transloc_arrivals(
                 break
 
     arrivals: List[Tuple[str, float]] = []
+    # With directions on, one bus can show up at two of the code's stops in the same
+    # direction (NGPG: the weekday Gold Line stops at JPJ and at the garage, stop 200, a
+    # minute apart). Count it once, at the stop listed first in the feed code.
+    stop_rank = {str(sid): i for i, sid in enumerate(stop_ids)}
+    if isinstance(data, list) and show_directions:
+        data = sorted(
+            data,
+            key=lambda e: stop_rank.get(str(e.get("StopId") if e.get("StopId") is not None else e.get("StopID")), len(stop_rank)),
+        )
+    seen_bus: set = set()
     if isinstance(data, list):
         for entry in data:
             route_desc = _simplify_route_name((entry.get("RouteDescription") or "Bus").strip().rstrip("."))
+            directed = False
             if show_directions and (
                 not direction_routes
                 or route_desc.lower() in {r.strip().lower() for r in direction_routes}
             ):
+                directed = True
                 route_desc = _sign_route_with_direction(
                     route_desc,
                     entry.get("RouteID") if entry.get("RouteID") is not None else entry.get("RouteId"),
@@ -12704,6 +12716,11 @@ async def _transloc_arrivals(
                     direction_names or {},
                 )
             for t in entry.get("Times") or []:
+                vehicle = t.get("VehicleId") if t.get("VehicleId") is not None else t.get("VehicleID")
+                if directed and vehicle is not None:
+                    if (route_desc, vehicle) in seen_bus:
+                        continue
+                    seen_bus.add((route_desc, vehicle))
                 if t.get("IsArriving") or (t.get("Text") or "").strip().lower() == "arriving":
                     arrivals.append((route_desc, 0.0))
                     continue

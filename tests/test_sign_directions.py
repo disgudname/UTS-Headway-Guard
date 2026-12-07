@@ -108,3 +108,21 @@ def test_direction_routes_limits_which_routes_get_a_direction():
             ["16"], None, show_directions=True, direction_routes=["Gold Line"]
         ))
     assert out == [("Gold>Barracks", 60.0), ("Silver Line", 120.0)]
+
+
+def test_same_bus_counted_once_at_first_listed_stop():
+    # NGPG weekdays: Gold Line 67 stops at JPJ (108) then the garage (200) northbound.
+    payload = [
+        {"RouteDescription": "Gold Line", "RouteId": 67, "RouteStopId": 884, "StopId": 108,
+         "Times": [{"Seconds": 120, "VehicleId": 15}, {"Seconds": 1500, "VehicleId": 27}]},
+        {"RouteDescription": "Gold Line", "RouteId": 67, "RouteStopId": 1073, "StopId": 200,
+         "Times": [{"Seconds": 180, "VehicleId": 15}]},
+    ]
+
+    async def fake_get(*args, **kwargs):
+        return payload
+
+    with patch.object(app_module, "_proxy_transloc_get", fake_get), \
+         patch.object(app_module, "_next_destination_label", return_value="Barracks"):
+        out, _ = asyncio.run(_transloc_arrivals(["200", "108"], None, show_directions=True))
+    assert out == [("Gold>Barracks", 180.0), ("Gold>Barracks", 1500.0)]
