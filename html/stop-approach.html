@@ -14,6 +14,7 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
       crossorigin=""
     />
+    <link rel="stylesheet" href="/livemap-vendor/maplibre-gl.css" />
     <link rel="stylesheet" href="/stop-approach.css" />
     <script
       defer
@@ -21,6 +22,10 @@
       integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
       crossorigin=""
     ></script>
+    <!-- UVA GIS basemap (same as /livemap): MapLibre drawn inside Leaflet -->
+    <script defer src="/livemap-vendor/maplibre-gl.js"></script>
+    <script defer src="/livemap-vendor/pmtiles.js"></script>
+    <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
     <script defer src="/stop-approach.js"></script>
   </head>
   <body>

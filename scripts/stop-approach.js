@@ -23,16 +23,41 @@
       maxZoom: 19,
     });
     streetLayer.addTo(map);
-    L.control.layers(
+    const layersControl = L.control.layers(
       { 'Street': streetLayer, 'Satellite': satelliteLayer },
       null,
       { position: 'topright' }
     ).addTo(map);
     map.setView([38.0336, -78.508], 14);
+    addUvaBasemap(map, layersControl, streetLayer);
   } else {
     console.error('Leaflet failed to load; map features disabled');
   }
 
+  // The /livemap basemap (UVA GIS campus tiles over a street map): newer than OSM,
+  // e.g. it already has the North Grounds Parking Garage. Drawn by MapLibre inside
+  // Leaflet; becomes the default once it loads, OSM stays as the fallback.
+  function addUvaBasemap(leafletMap, control, fallback) {
+    if (typeof maplibregl === 'undefined' || !L.maplibreGL) {
+      console.warn('MapLibre not loaded; UVA basemap unavailable');
+      return;
+    }
+    if (typeof pmtiles !== 'undefined') {
+      maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile);
+    }
+    import('/livemap-src/core/basemap-style.js')
+      .then((mod) => mod.loadBasemapTreatments())
+      .then(({ light }) => {
+        const uvaLayer = L.maplibreGL({ style: light, maxZoom: 21 });
+        control.addBaseLayer(uvaLayer, 'UVA map');
+        leafletMap.setMaxZoom(21);
+        if (leafletMap.hasLayer(fallback)) {
+          leafletMap.removeLayer(fallback);
+          uvaLayer.addTo(leafletMap);
+        }
+      })
+      .catch((err) => console.warn('UVA basemap failed to load', err));
+  }
   const stopSelect = document.getElementById('stopSelect');
   const stopMeta = document.getElementById('stopMeta');
   const saveButton = document.getElementById('saveButton');
