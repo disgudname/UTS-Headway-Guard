@@ -94,8 +94,63 @@ def push(title, msg):
     urllib.request.urlopen(req, timeout=20).read()
 
 
+ARRIVALS = "https://uva.transloc.com/Services/JSONPRelay.svc/GetStopArrivalTimes?APIKey=8882812681&stopIDs=200"
+CAP_FEED = "https://uts-headway-guard.fly.dev/api/cap/stop_arrivals/NGPG"
+ARRIVALS_DONE = STATE.parent / "ngpg_arrivals_checked.txt"
+
+
+def check_two_way_stop(dry):
+    """One-time check (2026-12-06): stop 200 is the first stop a route visits twice (Gold Line,
+    both directions). Does TransLoc report the two visits as separate entries, each with its
+    own RouteStopId? The sign's Gold>Barcks / Gold>Grnds labels depend on it. Pings the
+    answer the first time Gold Line has times at the garage, then never again."""
+    if ARRIVALS_DONE.exists():
+        return
+    with urllib.request.urlopen(ARRIVALS, timeout=30) as resp:
+        entries = json.loads(resp.read().decode("utf-8-sig"))
+    all_gold = [e for e in entries if (e.get("RouteDescription") or "").lower().startswith("gold")]
+    gold = [e for e in all_gold if e.get("Times")]
+    if not gold:
+        return
+    by_route = {}
+    for e in all_gold:
+        by_route.setdefault(e.get("RouteId"), set()).add(e.get("RouteStopId"))
+    separate = any(len(v) >= 2 for v in by_route.values())
+    # Only call it a PROBLEM on clear evidence: one entry for the route carrying 3+ buses (a
+    # loop never has 3 coming the same way at once). One bus in one direction says nothing.
+    if not separate and not any(len(e["Times"]) >= 3 for e in gold):
+        return
+    lines = []
+    for e in gold:
+        times = [f"{round((t.get('Seconds') or 0) / 60)}m bus {t.get('VehicleId')}" for t in e["Times"]]
+        lines.append(f"route {e.get('RouteId')} RouteStopId {e.get('RouteStopId')}: " + ", ".join(times))
+    ok = separate
+    try:
+        with urllib.request.urlopen(CAP_FEED, timeout=30) as resp:
+            body = resp.read().decode("utf-8")
+        sign = body.split("<description>", 1)[1].split("</description>", 1)[0].replace("&gt;", ">")
+    except Exception as exc:
+        sign = f"(could not read the feed: {exc})"
+    verdict = (
+        "OK: TransLoc keeps the two garage visits separate, so Gold>Barcks / Gold>Grnds are right."
+        if ok else
+        "PROBLEM: TransLoc gave only one entry for Gold Line at the garage, so every Gold time gets the "
+        "same direction. Ask Claude to fix the NGPG directions."
+    )
+    msg = verdict + "\nTransLoc at stop 200:\n" + "\n".join(lines) + "\nSign now: " + sign
+    if dry:
+        print(msg)
+        return
+    push("NGPG: garage directions " + ("OK" if ok else "PROBLEM"), msg[:3900])
+    ARRIVALS_DONE.write_text(datetime.now().isoformat(timespec="seconds") + "\n" + msg + "\n", encoding="utf-8")
+
+
 def main():
     dry = "--dry-run" in sys.argv
+    try:
+        check_two_way_stop(dry)
+    except Exception as exc:
+        print("arrivals check failed:", exc)
     new = snapshot()
     if not STATE.exists():
         if dry:
