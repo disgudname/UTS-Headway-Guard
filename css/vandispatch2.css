@@ -508,7 +508,11 @@ header .subtitle {
      cropped to their header strip. Switch to an auto-height stack that scrolls
      as a whole instead. */
   .main-layout {
-    grid-template-columns: 1fr;
+    /* minmax(0, 1fr), not 1fr: a plain 1fr column is never narrower than its widest
+       unwrappable line, and trip/itinerary addresses are nowrap (they end in an
+       ellipsis instead). One long address made the whole page wider than the phone,
+       pushing the search box, the cards' right edge and the Spare badge off screen. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto auto;
     align-content: start;
     overflow-y: auto;
@@ -545,6 +549,13 @@ header .subtitle {
     flex: none;
     overflow-y: visible;
   }
+}
+
+/* nav-bar.js reserves room for its bottom tab bar twice here: as body padding AND as a
+   .hg-nav-spacer-bottom block. This page's body is a fixed-height flex column, so the
+   spacer left an empty band the height of the tab bar under the scrolling trip list. */
+body.hg-nav-active > .hg-nav-spacer-bottom {
+  display: none !important;
 }
 
 /* Source badges in duty table */
