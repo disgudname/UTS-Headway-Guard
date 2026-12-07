@@ -603,6 +603,34 @@ def _save_cat_pattern_termini(termini: Dict[str, str]) -> None:
     ROUTE_DESTINATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
     ROUTE_DESTINATIONS_PATH.write_text(json.dumps(data, indent=2))
 
+# Long forms of the destination labels above (2026-12-07). The short labels stay what
+# every existing consumer reads (CAP/RSS signs, /countdown, maps); a long form is an
+# optional fuller name for big screens (/departures reads DestinationLong). Same keys as
+# the short tables: "routes_long" {RouteID: {RouteStopID: long}}, "cat_stops_long"
+# {StopID: long}, "cat_pattern_termini_long" {PatternID: long}. A stop is a destination
+# only while it has a SHORT label; a long label alone does nothing.
+LONG_LABEL_MAX = 60
+
+def _load_dest_long(key: str) -> Dict[str, Any]:
+    table = _load_route_destinations_data().get(key, {})
+    return table if isinstance(table, dict) else {}
+
+def _save_dest_long(key: str, table: Dict[str, Any]) -> None:
+    data = _load_route_destinations_data()
+    data[key] = table
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    ROUTE_DESTINATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ROUTE_DESTINATIONS_PATH.write_text(json.dumps(data, indent=2))
+
+def _long_label_from_body(body: Dict[str, Any]) -> Optional[str]:
+    """None = the body says nothing about the long label (leave it); "" = clear it."""
+    if "long_label" not in body:
+        return None
+    long_label = str(body.get("long_label") or "").strip()
+    if len(long_label) > LONG_LABEL_MAX:
+        raise HTTPException(status_code=400, detail=f"long label must be {LONG_LABEL_MAX} characters or fewer")
+    return long_label
+
 def _ordered_route_stops(route_id: Any, routes_raw: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Return one RouteID's Stops list (from GetRoutesForMapWithScheduleWithEncodedLine,
     cached as state.routes_raw) sorted by its real travel order, normalized to
@@ -650,10 +678,11 @@ def _repeat_visit_route_stop_ids(routes_raw: Optional[List[Dict[str, Any]]] = No
     return out
 
 
-def _next_destination_label(route_id: Any, route_stop_id: Any) -> Optional[str]:
+def _next_destination_label(route_id: Any, route_stop_id: Any, long: bool = False) -> Optional[str]:
     """Walk forward from route_stop_id through its route's loop (wrapping past the
     last stop back to the first) and return the label of the next stop an admin has
-    tagged as a destination at /route-destinations, or None if none is configured."""
+    tagged as a destination at /route-destinations, or None if none is configured.
+    long=True returns that stop's long label instead, falling back to the short one."""
     if route_id is None or route_stop_id is None:
         return None
     labels = _load_route_destinations().get(str(route_id))
@@ -671,6 +700,9 @@ def _next_destination_label(route_id: Any, route_stop_id: Any) -> Optional[str]:
         candidate = ordered[(start_idx + step) % n]
         label = labels.get(candidate["route_stop_id"])
         if label:
+            if long:
+                long_label = (_load_dest_long("routes_long").get(str(route_id)) or {}).get(candidate["route_stop_id"])
+                return long_label or label
             return label
     return None
 
@@ -680,6 +712,7 @@ def _next_cat_destination_label(
     stop_id: Optional[str],
     pattern_stop_sequences: Dict[str, List[str]],
     landmarks: Dict[str, str],
+    long_landmarks: Optional[Dict[str, str]] = None,
 ) -> Optional[str]:
     """CAT equivalent of _next_destination_label. Walk forward from stop_id through
     pattern_id's ordered stop sequence and return the label of the next stop an admin
@@ -700,6 +733,8 @@ def _next_cat_destination_label(
     for candidate in sequence[start_idx + 1 :]:
         label = landmarks.get(candidate)
         if label:
+            if long_landmarks is not None:
+                return long_landmarks.get(candidate) or label
             return label
     return None
 
@@ -12507,10 +12542,12 @@ async def transloc_stop_arrivals(
                 entry.get("RouteStopID") if entry.get("RouteStopID") is not None else entry.get("RouteStopId")
             )
             entry["Destination"] = _next_destination_label(route_id, route_stop_id)
+            entry["DestinationLong"] = _next_destination_label(route_id, route_stop_id, long=True)
             # The route stops here more than once (both directions at one curb): pages show
             # "{route} to {DirectionLabel}" so the two visits read as two rows.
             if str(route_stop_id) in repeat_visits and entry["Destination"]:
                 entry["DirectionLabel"] = entry["Destination"]
+                entry["DirectionLabelLong"] = entry["DestinationLong"]
     if eta == "ours" and isinstance(data, list):
         data = await _swap_in_our_etas(data, [s for s in raw_ids if not _is_cat_stop_id(s)])
     return data
@@ -12579,6 +12616,7 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
                 "Color": _normalize_hex_color(route.get("MapLineColor") or route.get("Color")) or "#808080",
                 "StopDescription": stop.get("Description") or stop.get("SignVerbiage") or "",
                 "Destination": _next_destination_label(rid, rsid),
+                "DestinationLong": _next_destination_label(rid, rsid, long=True),
                 "Times": _times(ours[key]),
                 "EtaSource": "ours",
             })
@@ -13013,6 +13051,8 @@ async def _cat_transloc_shaped_arrivals(cat_stop_ids: List[str]) -> List[Dict[st
     pattern_stop_sequences = await _get_cat_pattern_stop_sequences()
     cat_stop_landmarks = _load_cat_stop_landmarks()
     cat_pattern_termini = _load_cat_pattern_termini()
+    cat_stop_landmarks_long = _load_dest_long("cat_stops_long")
+    cat_pattern_termini_long = _load_dest_long("cat_pattern_termini_long")
 
     # get_stop_etas' own stopName/StopName field comes back null in practice (confirmed
     # live), so resolve the name from get_stops (the static stop list, via _get_cat_stops
@@ -13078,12 +13118,19 @@ async def _cat_transloc_shaped_arrivals(cat_stop_ids: List[str]) -> List[Dict[st
                 direction = eta.get("Direction") or eta.get("direction")
                 if manual_destination:
                     destination = manual_destination
+                    destination_long = _next_cat_destination_label(
+                        pattern_id, eta_stop_id, pattern_stop_sequences, cat_stop_landmarks,
+                        long_landmarks=cat_stop_landmarks_long,
+                    ) or destination
                 elif terminus_label:
                     destination = terminus_label
+                    destination_long = cat_pattern_termini_long.get(pattern_id) or destination
                 elif pattern_name and not is_terminal_here:
                     destination = _cat_pattern_headsign(pattern_name, info.get("RouteAbbreviation"))
+                    destination_long = destination
                 else:
                     destination = direction or ""
+                    destination_long = destination
 
                 minutes = eta.get("Minutes")
                 if minutes is None:
@@ -13100,6 +13147,7 @@ async def _cat_transloc_shaped_arrivals(cat_stop_ids: List[str]) -> List[Dict[st
                         "RouteDescription": route_label,
                         "Color": color,
                         "Destination": destination,
+                        "DestinationLong": destination_long,
                         "Times": [],
                     }
                 groups[key]["Times"].append({
@@ -17999,6 +18047,9 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
             label = _next_destination_label(entry["RouteId"], entry["RouteStopId"])
             if label:
                 entry["DirectionLabel"] = label
+                entry["DirectionLabelLong"] = _next_destination_label(
+                    entry["RouteId"], entry["RouteStopId"], long=True
+                )
 
     return {"arrivals": list(out.values()), "generated_at": datetime.now(timezone.utc).isoformat()}
 
@@ -19155,6 +19206,7 @@ async def list_route_destinations(request: Request):
     _require_dispatcher_access(request)
     routes_raw = list(getattr(state, "routes_raw", []) or [])
     saved = _load_route_destinations()
+    saved_long = _load_dest_long("routes_long")
     routes_out: List[Dict[str, Any]] = []
     seen_ids: set = set()
     for r in routes_raw:
@@ -19172,12 +19224,14 @@ async def list_route_destinations(request: Request):
         info = (r.get("InfoText") or "").strip()
         label = f"{name} — {info}" if info else name
         destinations = saved.get(rid_str, {})
+        destinations_long = saved_long.get(rid_str, {}) or {}
         stops = [
             {
                 "route_stop_id": s["route_stop_id"],
                 "order": s["order"],
                 "description": s["description"],
                 "destination_label": destinations.get(s["route_stop_id"]),
+                "destination_label_long": destinations_long.get(s["route_stop_id"]),
             }
             for s in _ordered_route_stops(rid, routes_raw)
         ]
@@ -19204,10 +19258,20 @@ async def set_route_destination(request: Request, route_id: str, route_stop_id: 
         raise HTTPException(status_code=400, detail="label is required")
     if len(label) > 40:
         raise HTTPException(status_code=400, detail="label must be 40 characters or fewer")
+    long_label = _long_label_from_body(body)
     routes = _load_route_destinations()
     routes.setdefault(route_id, {})[route_stop_id] = label
     _save_route_destinations(routes)
-    return {"route_id": route_id, "route_stop_id": route_stop_id, "label": label}
+    if long_label is not None:
+        table = _load_dest_long("routes_long")
+        if long_label:
+            table.setdefault(route_id, {})[route_stop_id] = long_label
+        elif route_stop_id in (table.get(route_id) or {}):
+            del table[route_id][route_stop_id]
+            if not table[route_id]:
+                del table[route_id]
+        _save_dest_long("routes_long", table)
+    return {"route_id": route_id, "route_stop_id": route_stop_id, "label": label, "long_label": long_label}
 
 
 @app.delete("/v1/route-destinations/{route_id}/{route_stop_id}")
@@ -19219,6 +19283,12 @@ async def clear_route_destination(request: Request, route_id: str, route_stop_id
         if not routes[route_id]:
             del routes[route_id]
         _save_route_destinations(routes)
+    table = _load_dest_long("routes_long")
+    if route_stop_id in (table.get(route_id) or {}):
+        del table[route_id][route_stop_id]
+        if not table[route_id]:
+            del table[route_id]
+        _save_dest_long("routes_long", table)
     return {"deleted": True}
 
 
@@ -19346,6 +19416,8 @@ async def list_cat_route_destinations(request: Request):
     }
     landmarks = _load_cat_stop_landmarks()
     termini = _load_cat_pattern_termini()
+    landmarks_long = _load_dest_long("cat_stops_long")
+    termini_long = _load_dest_long("cat_pattern_termini_long")
 
     patterns_out: List[Dict[str, Any]] = []
     for p in patterns:
@@ -19370,6 +19442,7 @@ async def list_cat_route_destinations(request: Request):
                 "stop_id": sid_str,
                 "description": stop_name_map.get(sid_str) or f"Stop {sid_str}",
                 "destination_label": landmarks.get(sid_str),
+                "destination_label_long": landmarks_long.get(sid_str),
             })
 
         patterns_out.append({
@@ -19379,6 +19452,7 @@ async def list_cat_route_destinations(request: Request):
             "label": label,
             "color": color,
             "terminus_label": termini.get(pid_str),
+            "terminus_label_long": termini_long.get(pid_str),
             "stops": stops_out,
         })
 
@@ -19399,10 +19473,18 @@ async def set_cat_route_destination(request: Request, stop_id: str):
         raise HTTPException(status_code=400, detail="label is required")
     if len(label) > 40:
         raise HTTPException(status_code=400, detail="label must be 40 characters or fewer")
+    long_label = _long_label_from_body(body)
     stops = _load_cat_stop_landmarks()
     stops[stop_id] = label
     _save_cat_stop_landmarks(stops)
-    return {"stop_id": stop_id, "label": label}
+    if long_label is not None:
+        table = _load_dest_long("cat_stops_long")
+        if long_label:
+            table[stop_id] = long_label
+        else:
+            table.pop(stop_id, None)
+        _save_dest_long("cat_stops_long", table)
+    return {"stop_id": stop_id, "label": label, "long_label": long_label}
 
 
 @app.delete("/v1/cat-route-destinations/{stop_id}")
@@ -19412,6 +19494,9 @@ async def clear_cat_route_destination(request: Request, stop_id: str):
     if stop_id in stops:
         del stops[stop_id]
         _save_cat_stop_landmarks(stops)
+    table = _load_dest_long("cat_stops_long")
+    if table.pop(stop_id, None) is not None:
+        _save_dest_long("cat_stops_long", table)
     return {"deleted": True}
 
 
@@ -19428,10 +19513,18 @@ async def set_cat_pattern_terminus(request: Request, pattern_id: str):
         raise HTTPException(status_code=400, detail="label is required")
     if len(label) > 40:
         raise HTTPException(status_code=400, detail="label must be 40 characters or fewer")
+    long_label = _long_label_from_body(body)
     termini = _load_cat_pattern_termini()
     termini[pattern_id] = label
     _save_cat_pattern_termini(termini)
-    return {"pattern_id": pattern_id, "label": label}
+    if long_label is not None:
+        table = _load_dest_long("cat_pattern_termini_long")
+        if long_label:
+            table[pattern_id] = long_label
+        else:
+            table.pop(pattern_id, None)
+        _save_dest_long("cat_pattern_termini_long", table)
+    return {"pattern_id": pattern_id, "label": label, "long_label": long_label}
 
 
 @app.delete("/v1/cat-pattern-terminus/{pattern_id}")
@@ -19441,6 +19534,9 @@ async def clear_cat_pattern_terminus(request: Request, pattern_id: str):
     if pattern_id in termini:
         del termini[pattern_id]
         _save_cat_pattern_termini(termini)
+    table = _load_dest_long("cat_pattern_termini_long")
+    if table.pop(pattern_id, None) is not None:
+        _save_dest_long("cat_pattern_termini_long", table)
     return {"deleted": True}
 
 

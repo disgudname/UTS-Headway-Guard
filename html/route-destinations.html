@@ -60,6 +60,8 @@
     .dest-editor { display: none; margin-top: 0.4rem; }
     .dest-editor.open { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
     .dest-editor input[type="text"] { font-size: 0.9rem; padding: 4px 8px; width: 200px; max-width: 60vw; }
+    .dest-editor input.long-input { width: 260px; }
+    .stop-dest-long { margin-left: 0.4rem; font-size: 0.78rem; color: #555; }
 
     .terminus-block {
       margin-top: 0.6rem; padding: 0.6rem 0.75rem; border-radius: 6px;
@@ -83,13 +85,15 @@
     UVATransit routes are loops — TransLoc has no direction/destination concept, so any
     "heading to&hellip;" text has to be picked by hand. Click a stop below to mark it as a
     destination landmark and give it a short label (the real stop name is usually too long
-    for signage). <code>/v1/transloc/stop_arrivals</code> then labels every arrival with the
+    for signage). The optional long label is the full name for big screens
+    (<code>/departures</code>); everything else shows the short one. <code>/v1/transloc/stop_arrivals</code> then labels every arrival with the
     <em>next</em> marked landmark ahead on that route's loop, wrapping around when needed.
   </p>
   <p class="subtitle" id="subtitle-cat" style="display: none;">
     CAT already resolves a real destination automatically from each route's pattern data,
     so tagging is optional here — use it to override a pattern's raw headsign with a
-    friendlier rider-facing label, e.g. marking a stop as "Hospital" or "Willoughby". Pick a
+    friendlier rider-facing label, e.g. marking a stop as "Hospital" or "Willoughby". The
+    optional long label is the full name for big screens (<code>/departures</code>). Pick a
     pattern below to walk its actual stop sequence and tag any stop along it. Landmarks are
     tied to the physical stop, not the pattern, so a label you set here shows up in every
     other pattern that happens to pass through the same stop. Patterns are point-to-point
@@ -200,6 +204,12 @@
           labelEl.className = 'stop-dest-label';
           labelEl.textContent = stop.destination_label;
           info.appendChild(labelEl);
+          if (stop.destination_label_long) {
+            const longEl = document.createElement('span');
+            longEl.className = 'stop-dest-long';
+            longEl.textContent = 'Long: ' + stop.destination_label_long;
+            info.appendChild(longEl);
+          }
         }
 
         const editor = document.createElement('div');
@@ -209,14 +219,21 @@
         input.maxLength = 40;
         input.placeholder = config.placeholder;
         input.value = stop.destination_label || '';
+        const longInput = document.createElement('input');
+        longInput.type = 'text';
+        longInput.className = 'long-input';
+        longInput.maxLength = 60;
+        longInput.placeholder = 'Long label (optional), e.g. Central Grounds';
+        longInput.value = stop.destination_label_long || '';
         const saveBtn = document.createElement('button');
         saveBtn.className = 'primary';
         saveBtn.textContent = 'Save';
-        saveBtn.onclick = () => saveDestination(item, stopId, input.value.trim());
-        input.addEventListener('keydown', (e) => {
+        saveBtn.onclick = () => saveDestination(item, stopId, input.value.trim(), longInput.value.trim());
+        [input, longInput].forEach((el) => el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') saveBtn.click();
-        });
+        }));
         editor.appendChild(input);
+        editor.appendChild(longInput);
         editor.appendChild(saveBtn);
         if (stop.destination_label) {
           const removeBtn = document.createElement('button');
@@ -255,6 +272,12 @@
             labelEl.className = 'stop-dest-label';
             labelEl.textContent = item.terminus_label;
             terminusBlock.appendChild(labelEl);
+            if (item.terminus_label_long) {
+              const longEl = document.createElement('span');
+              longEl.className = 'stop-dest-long';
+              longEl.textContent = 'Long: ' + item.terminus_label_long;
+              terminusBlock.appendChild(longEl);
+            }
           }
 
           const tEditor = document.createElement('div');
@@ -264,14 +287,21 @@
           tInput.maxLength = 40;
           tInput.placeholder = 'e.g. Fashion Square';
           tInput.value = item.terminus_label || '';
+          const tLongInput = document.createElement('input');
+          tLongInput.type = 'text';
+          tLongInput.className = 'long-input';
+          tLongInput.maxLength = 60;
+          tLongInput.placeholder = 'Long label (optional)';
+          tLongInput.value = item.terminus_label_long || '';
           const tSaveBtn = document.createElement('button');
           tSaveBtn.className = 'primary';
           tSaveBtn.textContent = 'Save';
-          tSaveBtn.onclick = () => saveTerminus(item, tInput.value.trim());
-          tInput.addEventListener('keydown', (e) => {
+          tSaveBtn.onclick = () => saveTerminus(item, tInput.value.trim(), tLongInput.value.trim());
+          [tInput, tLongInput].forEach((el) => el.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') tSaveBtn.click();
-          });
+          }));
           tEditor.appendChild(tInput);
+          tEditor.appendChild(tLongInput);
           tEditor.appendChild(tSaveBtn);
           if (item.terminus_label) {
             const tRemoveBtn = document.createElement('button');
@@ -332,14 +362,14 @@
       }
     }
 
-    async function saveDestination(item, stopId, label) {
+    async function saveDestination(item, stopId, label, longLabel) {
       if (!label) { setStatus('Enter a short label first.', true); return; }
       setStatus('Saving…');
       try {
         const r = await fetch(currentConfig().saveUrl(item, stopId), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ label }),
+          body: JSON.stringify({ label, long_label: longLabel || '' }),
         });
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
@@ -367,14 +397,14 @@
       }
     }
 
-    async function saveTerminus(item, label) {
+    async function saveTerminus(item, label, longLabel) {
       if (!label) { setStatus('Enter a short label first.', true); return; }
       setStatus('Saving…');
       try {
         const r = await fetch(`/v1/cat-pattern-terminus/${item.pattern_id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ label }),
+          body: JSON.stringify({ label, long_label: longLabel || '' }),
         });
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));

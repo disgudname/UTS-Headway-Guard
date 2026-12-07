@@ -68,7 +68,7 @@ def test_arrivals_label_only_the_repeat_visits():
     dests = {"1073": "Barracks", "1074": "Hereford", "1077": "John Paul Jones"}
     with patch.object(app_module, "_proxy_transloc_get", fake_get), \
          patch.object(app_module, "_repeat_visit_route_stop_ids", return_value={"1073", "1074"}), \
-         patch.object(app_module, "_next_destination_label", side_effect=lambda r, rs: dests[str(rs)]):
+         patch.object(app_module, "_next_destination_label", side_effect=lambda r, rs, long=False: dests[str(rs)]):
         out = asyncio.run(app_module.transloc_stop_arrivals(stopIDs="200", stops=None, base_url=None, eta=None))
     labels = {str(e["RouteStopId"]): e.get("DirectionLabel") for e in out}
     assert labels == {"1073": "Barracks", "1074": "Hereford", "1077": None}

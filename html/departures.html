@@ -19,9 +19,12 @@
       &theme=dark                    white-on-navy instead of the default light board
       &eta=transloc                  TransLoc's ETAs instead of ours
       &poll=15000                    ms between fetches
+      &uvaalert=off                  don't show UVA Emergency Alerts (on by default)
 
     Data: /v1/transloc/stop_arrivals (same as /countdown); an active notice for the stop
-    (/v1/transloc/stop_alert) takes the bottom line.
+    (/v1/transloc/stop_alert) takes the bottom line. A live UVA Emergency Alert (Rave CAP
+    feeds via /v1/uva-alerts, shared with /alertbanner) takes over the whole screen; its "Situation Clear" follow-up
+    shows as a green bottom line until it expires.
   -->
   <style>
     :root {
@@ -183,6 +186,67 @@
       display: none;
     }
     body.is-stale .stale { display: block; }
+    .row.alert.clear {
+      background: #e6f4ea;
+      color: #0d3b1e;
+    }
+    body.dark .row.alert.clear { background: #0f3320; color: #c9f2d6; }
+
+    /* UVA Emergency Alert: the whole screen. */
+    .uva {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      background: #a50f1d;
+      color: #ffffff;
+    }
+    body.uva-on .uva { display: flex; }
+    .uva-head {
+      flex: 0 0 13vh;
+      display: flex;
+      align-items: center;
+      gap: 3vh;
+      padding: 0 4vh;
+      background: #7a0a14;
+      border-bottom: 1.2vh solid #ffffff;
+    }
+    .uva-head svg { width: 8vh; height: 8vh; flex: none; }
+    .uva-head h1 {
+      flex: 1;
+      font-size: 6.4vh;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .uva-head .clock { font-size: 6.4vh; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .uva-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3vh;
+      padding: 4vh 6vh;
+    }
+    .uva-event {
+      font-size: 7vh;
+      font-weight: 800;
+      line-height: 1.05;
+    }
+    .uva-text {
+      font-size: var(--uva-fs, 5vh);
+      font-weight: 600;
+      line-height: 1.25;
+    }
+    .uva-foot {
+      flex: none;
+      padding: 2vh 6vh 3vh;
+      font-size: 3vh;
+      font-weight: 600;
+      opacity: 0.85;
+    }
   </style>
 </head>
 <body>
@@ -194,6 +258,19 @@
     </header>
     <div id="rows"><div class="empty">Loading…</div></div>
     <div class="stale" id="stale">Times may be out of date</div>
+  </div>
+
+  <div class="uva" id="uva" role="alert" aria-live="assertive">
+    <div class="uva-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5" stroke-linecap="round"/><circle cx="12" cy="18" r="0.6" fill="currentColor"/></svg>
+      <h1>UVA Emergency Alert</h1>
+      <div class="clock" id="uva-clock"></div>
+    </div>
+    <div class="uva-body">
+      <div class="uva-event" id="uva-event"></div>
+      <div class="uva-text" id="uva-text"></div>
+    </div>
+    <div class="uva-foot" id="uva-foot"></div>
   </div>
 
   <script>
@@ -226,6 +303,10 @@
       var fetchedAt = 0;
       var alertText = null;
       var stopName = '';
+      var uvaEnabled = (params.get('uvaalert') || '').toLowerCase() !== 'off';
+      var uva = null;   // the live alert from /v1/uva-alerts, or null
+      // Rave marks even its "Situation Clear" follow-up Extreme, so the event name decides.
+      var ALL_CLEAR = /\b(all[\s-]*clear|situation clear|clear(ed)?|resume)\b/i;
 
       function esc(s) {
         return String(s).replace(/[&<>"]/g, function (c) {
@@ -246,7 +327,8 @@
         var out = [];
         (Array.isArray(data) ? data : []).forEach(function (r) {
           if (!stopName && r.StopDescription) stopName = r.StopDescription;
-          var dest = r.DirectionLabel || r.Destination || '';
+          // Big screen: the long destination names (/route-destinations), short ones as a fallback.
+          var dest = r.DirectionLabelLong || r.DirectionLabel || r.DestinationLong || r.Destination || '';
           (r.Times || []).forEach(function (t) {
             var arriving = !!t.IsArriving || String(t.Text || '').trim().toLowerCase() === 'arriving';
             out.push({
@@ -265,10 +347,14 @@
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">' +
         '<path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5" stroke-linecap="round"/><circle cx="12" cy="18" r="0.6" fill="currentColor"/></svg>';
 
+      var CLEAR_ICON =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<circle cx="12" cy="12" r="9.5"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>';
+
       function render() {
         var rowsEl = document.getElementById('rows');
         var elapsed = fetchedAt ? (Date.now() - fetchedAt) / 1000 : 0;
-        var lines = alertText ? rowsWanted - 1 : rowsWanted;
+        var lines = (alertText || (uva && uva.all_clear)) ? rowsWanted - 1 : rowsWanted;
         var shown = arrivals
           .map(function (a) { return { a: a, s: a.seconds - elapsed }; })
           .filter(function (x) { return x.s > -60; })   // a bus that should have come a minute ago is gone
@@ -303,7 +389,10 @@
           // Keep every line the same height: pad with blank lines up to the board size.
           for (var i = shown.length; i < lines; i++) html += '<div class="row"></div>';
         }
-        if (alertText) {
+        if (uva && uva.all_clear) {
+          html += '<div class="row alert clear">' + CLEAR_ICON + '<span class="msg">' +
+            esc((uva.event || 'All clear') + ': ' + (uva.description || '')) + '</span></div>';
+        } else if (alertText) {
           html += '<div class="row alert">' + ALERT_ICON + '<span class="msg">' + esc(alertText) + '</span></div>';
         }
         rowsEl.innerHTML = html;
@@ -315,10 +404,55 @@
         pills.forEach(function (p) { p.style.width = Math.ceil(widest) + 'px'; });
       }
 
+      function clockText(d) {
+        return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+      }
+
       function tickClock() {
-        document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {
-          hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
-        });
+        var t = clockText(new Date());
+        document.getElementById('clock').textContent = t;
+        document.getElementById('uva-clock').textContent = t;
+        // Drop an alert the moment it expires, without waiting for the next fetch.
+        if (uva && uva.expires && new Date(uva.expires) <= new Date()) { uva = null; showUva(); render(); }
+      }
+
+      function showUva() {
+        var takeover = !!(uva && !uva.all_clear);
+        document.body.classList.toggle('uva-on', takeover);
+        if (!takeover) return;
+        document.getElementById('uva-event').textContent = uva.event || '';
+        var text = uva.description || uva.headline || '';
+        document.getElementById('uva-text').textContent = text;
+        // Longer messages get smaller type so the whole message always fits.
+        var fs = text.length < 120 ? 7.5 : text.length < 220 ? 6.4 : text.length < 340 ? 5.2 : text.length < 480 ? 4.4 : 3.6;
+        document.documentElement.style.setProperty('--uva-fs', fs + 'vh');
+        document.getElementById('uva-foot').textContent = uva.sent ? 'Sent ' + clockText(new Date(uva.sent)) : '';
+      }
+
+      function refreshUva() {
+        if (!uvaEnabled) return;
+        fetch('/v1/uva-alerts', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (!d || !Array.isArray(d.alerts)) return;   // keep what we have; tickClock drops it at expiry
+            var list = d.alerts.map(function (a) {
+              return {
+                event: a.event || '',
+                description: String(a.description || a.headline || '').replace(/^\s*UVA Emergency Alert:\s*/i, ''),
+                sent: a.sent || null,
+                expires: a.expires || null,
+                all_clear: ALL_CLEAR.test(a.event || ''),
+              };
+            });
+            // A real emergency wins over an all-clear; newest first within each.
+            list.sort(function (x, y) {
+              return (x.all_clear - y.all_clear) || String(y.sent).localeCompare(String(x.sent));
+            });
+            uva = list[0] || null;
+            showUva();
+            render();
+          })
+          .catch(function () { /* keep the last answer until it expires */ });
       }
 
       function refresh() {
@@ -347,6 +481,8 @@
       setInterval(render, 5000);   // minutes count down between fetches
       refresh();
       setInterval(refresh, poll);
+      refreshUva();
+      setInterval(refreshUva, 20000);
       // The pill widths depend on the web font: line them up again once it has loaded.
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(render);
     })();
