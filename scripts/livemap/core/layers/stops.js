@@ -419,7 +419,8 @@ function popupHTML(stop) {
     const a = arrivals.get(String(m.routeStopId));
     const routeId = a?.routeId || m.routeId;
     const baseName = a?.routeDescription || getRouteName(routeId) || `Route ${routeId}`;
-    const name = a?.directionLabel ? `${baseName} to ${a.directionLabel}` : baseName;
+    const direction = a?.directionLabel ? `to ${a.directionLabel}` : '';
+    const name = direction ? `${baseName} ${direction}` : baseName; // de-dupe key: one row per direction
     const color = a?.color || getRouteColor(routeId);
     const etas = a && a.secs.length ? a.secs.map(etaLabel).join(', ') : '—';
     // Our own second-opinion ETA (see bus_eta.py) -- keyed the SAME (routeId,
@@ -427,7 +428,7 @@ function popupHTML(stop) {
     // row describe the exact same physical route-stop.
     const ours = getBusEtaForStop(routeId, m.routeStopId);
     const oursLabel = ours.length ? ours.map((t) => etaLabel(t.seconds)).join(', ') : null;
-    rows.push({ name, color, etas, has: !!(a && a.secs.length), oursLabel });
+    rows.push({ name, baseName, direction, color, etas, has: !!(a && a.secs.length), oursLabel });
   }
   // De-dupe by route name (a stop can list the same line twice).
   const seen = new Set();
@@ -440,7 +441,9 @@ function popupHTML(stop) {
           (r) => `
       <div class="ls-row">
         <span class="ls-sw" style="background:${escapeAttr(r.color)}"></span>
-        <span class="ls-route">${escapeHTML(r.name)}</span>
+        <span class="ls-route">${escapeHTML(r.baseName)}${
+          r.direction ? `<span class="ls-route-dir">${escapeHTML(r.direction)}</span>` : ''
+        }</span>
         <span class="ls-eta-col">
           <span class="ls-eta${r.has ? '' : ' is-none'}"><span class="ls-src" title="TransLoc's estimate">TL</span>${escapeHTML(r.etas)}</span>
           ${r.oursLabel ? `<span class="ls-eta ls-eta--ours" title="Our own estimate"><span class="ls-src">Us</span>${escapeHTML(r.oursLabel)}</span>` : ''}

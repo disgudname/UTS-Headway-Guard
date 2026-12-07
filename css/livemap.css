@@ -721,6 +721,15 @@ body {
   text-overflow: ellipsis;
 }
 
+/* Which way the bus is going, where a route stops here more than once
+   (Gold Line at the North Grounds Parking Garage). Its own line under the name. */
+.ls-route-dir {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  opacity: 0.75;
+}
+
 .ls-eta {
   flex: 0 0 auto;
   font-weight: 700;
