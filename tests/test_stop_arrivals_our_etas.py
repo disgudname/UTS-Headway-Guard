@@ -100,8 +100,8 @@ def test_layover_leave_time_on_our_times(monkeypatch):
     ]}]
     out = _run(data, ["200"], ours, [], monkeypatch)
     times = out[0]["Times"]
-    # Sheet leave now+600 s, shown a minute early (LAYOVER_SHOW_PAD_S).
-    assert times[0]["LeavesSeconds"] == 540
+    # Sheet leave now+600 s (no pad since 12-07 evening; boards round down).
+    assert times[0]["LeavesSeconds"] == 600
     assert "LeavesSeconds" not in times[1]
     assert "LeavesSeconds" not in times[2]
 
@@ -119,3 +119,28 @@ def test_at_stop_flag_from_tracker(monkeypatch):
     times = _run(data, ["200"], ours, [], monkeypatch)[0]["Times"]
     assert times[0].get("AtStop") is True
     assert "AtStop" not in times[1]
+
+
+def test_bus_at_stop_keeps_leave_time_in_its_last_minute(monkeypatch):
+    # 12-07: in its last minute at the garage the wait fell under LAYOVER_MIN_S, LeavesSeconds went away and the
+    # board said "Due" for a bus sitting right there. A bus AtStop keeps it until it goes (and briefly past the
+    # sheet time); one whose sheet time is long gone is just late.
+    class FakeTracker:
+        def route_stops_at(self):
+            return {("33", "58", "1077"), ("13", "58", "1077")}
+
+    now = 1_000_020.0
+    monkeypatch.setattr(app.time, "time", lambda: now)
+    monkeypatch.setattr(app.app.state, "headway_tracker", FakeTracker(), raising=False)
+    monkeypatch.setattr(app.uts_blocks, "is_loaded", lambda: True)
+    holds = {"[14]": now + 40, "[13]": now - 600}
+    monkeypatch.setattr(app.uts_blocks, "scheduled_hold_epoch", lambda r, s, b, ts: holds[b])
+    data = [_transloc_entry(58, 1077, "Silver Line", [0])]
+    ours = [{"RouteId": "58", "RouteStopId": "1077", "Times": [
+        {"VehicleId": "33", "Seconds": 0.0, "BlockId": "[14]"},
+        {"VehicleId": "13", "Seconds": 0.0, "BlockId": "[13]"},
+    ]}]
+    times = {t["VehicleId"]: t for t in _run(data, ["200"], ours, [], monkeypatch)[0]["Times"]}
+    assert times["33"]["LeavesSeconds"] == 40
+    assert "LeavesSeconds" not in times["13"]
+

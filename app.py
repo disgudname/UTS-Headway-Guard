@@ -12597,18 +12597,30 @@ async def transloc_stop_arrivals(
 
 
 LAYOVER_MIN_S = 60.0  # a scheduled wait shorter than this is a normal stop, not a layover
-# Rider-facing leave times are shown this much before the sheet time (user, 12-07: a bus must never
-# leave "early" by what a sign said). Display only: the ETA engine keeps the real sheet time.
-LAYOVER_SHOW_PAD_S = float(os.getenv("LAYOVER_SHOW_PAD_S", "60"))
+# Rider-facing leave times are shown this much before the sheet time. Display only: the ETA engine keeps the
+# real sheet time. 0 since 12-07 evening: boards round the wait DOWN to whole minutes, which already keeps a bus
+# from leaving "early" by what a sign said; a 60 s pad on top put "Leaving soon" up 2 min before the sheet time.
+LAYOVER_SHOW_PAD_S = float(os.getenv("LAYOVER_SHOW_PAD_S", "0"))
+# A bus the tracker has AT the stop keeps its leave time until it goes, even in its last minute (where the wait is
+# under LAYOVER_MIN_S) and a little past the sheet time, so boards say "Here / Leaving soon", not "Due". A bus whose
+# sheet time passed more than this long ago is just late, passing through.
+LAYOVER_AT_STOP_LATE_S = 120.0
 
 
-def _layover_leaves_epoch(route_id: Any, route_stop_id: Any, block_id: Optional[str], arrive_ts: float) -> Optional[float]:
+def _layover_leaves_epoch(
+    route_id: Any, route_stop_id: Any, block_id: Optional[str], arrive_ts: float, at_stop: bool = False,
+) -> Optional[float]:
     """When a bus of block_id reaching (route_id, route_stop_id) at arrive_ts is scheduled to leave, if this is
-    one of its block's timestops and the wait is a real layover (LAYOVER_MIN_S or more); else None."""
+    one of its block's timestops and the wait is a real layover (LAYOVER_MIN_S or more); else None. With
+    at_stop (the bus is there now, arrive_ts = now) any leave time from LAYOVER_AT_STOP_LATE_S ago on counts."""
     if not block_id or route_id is None or route_stop_id is None or not uts_blocks.is_loaded():
         return None
     leaves = uts_blocks.scheduled_hold_epoch(str(route_id), str(route_stop_id), str(block_id), arrive_ts)
-    if leaves is None or leaves - arrive_ts < LAYOVER_MIN_S:
+    if leaves is None:
+        return None
+    if at_stop:
+        return leaves if leaves >= arrive_ts - LAYOVER_AT_STOP_LATE_S else None
+    if leaves - arrive_ts < LAYOVER_MIN_S:
         return None
     return leaves
 
@@ -12621,7 +12633,7 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
     Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through.
     A time for a bus that will sit at this stop (its block's timestop, scheduled to leave a minute
     or more after it gets there) also carries "LeavesSeconds", seconds until it leaves as shown to riders:
-    the sheet departure less LAYOVER_SHOW_PAD_S (0 or less in its last moments, sent until the sheet time). "AtStop": true when the headway tracker has logged the bus
+    the sheet departure less LAYOVER_SHOW_PAD_S (0 or less in its last moments; for a bus AtStop, sent until it leaves). "AtStop": true when the headway tracker has logged the bus
     arriving at this stop and not leaving it (HeadwayTracker.route_stops_at)."""
     try:
         payload = await eta_uts_stop_arrivals()
@@ -12649,9 +12661,10 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
         for t in our_times:
             seconds = max(0, int(round(t["Seconds"])))
             item = {"Seconds": seconds, "Text": "", "IsArriving": False, "VehicleId": t.get("VehicleId")}
-            if (str(t.get("VehicleId")), str(rid), str(rsid)) in at_stop:
+            here = (str(t.get("VehicleId")), str(rid), str(rsid)) in at_stop
+            if here:
                 item["AtStop"] = True
-            leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds)
+            leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds, at_stop=here and seconds == 0)
             if leaves is not None:
                 # Until the sheet time, less the pad (boards round DOWN to whole minutes on top). Can reach 0 or
                 # below while the bus still has its last minute or two: boards then say it is about to leave.

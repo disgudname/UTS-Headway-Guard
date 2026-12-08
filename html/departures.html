@@ -14,10 +14,11 @@
     here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
     boxed "Waits here / 7 min" ("Here for / 5 min" once it is in), kept apart from the arrival minutes.
     Under a minute out a bus reads "Due"; "Here" only for a laying-over bus the headway tracker has
-    logged arriving and not leaving (AtStop); in its last minute or two the box reads "Leaving / soon".
+    logged arriving and not leaving (AtStop), held until it actually goes; in its last minute (and
+    past the sheet time while it is still there) the box reads "Leaving / soon".
     Reloads itself when /departures changes on the server (checked every 5 min), so a TV picks up fixes.
-    A length, not a clock time: riders remember a time. The wait runs to a minute before the sheet
-    time (LAYOVER_SHOW_PAD_S) and is rounded down, so a bus never leaves before the board said.
+    A length, not a clock time: riders remember a time. The wait runs to the sheet time
+    (LAYOVER_SHOW_PAD_S, 0) and is rounded down, so a bus never leaves before the board said.
     Everything is sized in vh so it scales to any screen.
 
       /departures?code=NGPG          a /feed-codes code (preferred; repoint without touching the TV)
@@ -415,8 +416,8 @@
           // How long it sits here, rounded down: from now if it is already in, else from its arrival.
           var waitMin = x.a.leaves === null ? 0
             : Math.floor((x.a.leaves - elapsed - Math.max(0, x.s)) / 60);
-          // "Here" only for a bus we KNOW is at the stop and is laying over (until its sheet time, when the
-          // server stops sending LeavesSeconds); anything else under a minute is "Due".
+          // "Here" only for a bus we KNOW is at the stop and is laying over (the server keeps LeavesSeconds
+          // on such a bus until it leaves); anything else under a minute is "Due".
           var here = now && x.a.atStop && x.a.leaves !== null;
           var lay = waitMin >= 1
             ? '<span class="lay"><span class="k">' + (here ? 'Here for' : 'Waits here') + '</span>' +
