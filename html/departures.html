@@ -496,20 +496,28 @@
       }
 
       // A long destination or notice shrinks just enough to fit its line (to 70% at most)
-      // instead of being cut off with an ellipsis.
+      // instead of being cut off with an ellipsis. A destination's "to" and "then" lines shrink
+      // together, so "then" stays the smaller line. Sizes follow the window height, so this runs
+      // again on every resize (going full screen made the text grow past its fitted size).
       function fitText(rowsEl) {
-        rowsEl.querySelectorAll('.dest .main, .dest .then, .row.alert .msg').forEach(function (el) {
-          el.style.fontSize = '';
-          var base = parseFloat(getComputedStyle(el).fontSize);
+        var overflows = function (el) {
+          // No slack on width: the browser cuts a line off with "..." for even 1 px of overflow.
+          return el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1;
+        };
+        var fit = function (box, parts) {
+          box.style.fontSize = '';
+          var base = parseFloat(getComputedStyle(box).fontSize);
           var size = base;
-          var over = function () {
-            return el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
-          };
+          var over = function () { return parts.some(overflows); };
           while (over() && size > base * 0.7) {
             size -= base * 0.04;
-            el.style.fontSize = size + 'px';
+            box.style.fontSize = size + 'px';
           }
+        };
+        rowsEl.querySelectorAll('.dest').forEach(function (d) {
+          fit(d, Array.prototype.slice.call(d.querySelectorAll('.main, .then')));
         });
+        rowsEl.querySelectorAll('.row.alert .msg').forEach(function (m) { fit(m, [m]); });
       }
 
       function clockText(d) {
@@ -608,6 +616,11 @@
       setInterval(refreshUva, 20000);
       // The pill widths depend on the web font: line them up again once it has loaded.
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(render);
+      var resizeTimer = null;
+      window.addEventListener('resize', function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(render, 150);
+      });
     })();
   </script>
 </body>
