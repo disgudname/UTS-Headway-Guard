@@ -252,6 +252,9 @@ body.kiosk-mode .panel.downed-panel .downed-embed-wrapper{
 .blocks-grid{display:flex;flex-direction:column;gap:6px}
 .blocks-grid-status{font-size:13px;color:var(--text-faint)}
 .blocks-grid-status[hidden]{display:none}
+.double-booked{margin:0 0 8px;padding:6px 10px;border-radius:6px;font-size:13px;background:var(--err-bg);color:var(--err-text);border:1px solid var(--err-border)}
+.double-booked[hidden]{display:none}
+.double-booked div+div{margin-top:2px}
 /* A flat spreadsheet-style grid, not a card gallery: 1px gaps show the
    hairline color through as grid lines instead of per-cell borders, and a
    small color square in the corner -- not a full-width bar -- tags each
@@ -442,6 +445,7 @@ body.kiosk-mode .credit{margin-top:auto;padding:8px 12px}
     <section class="panel">
       <h2>Current Block Assignments</h2>
       <div class="panel-body">
+        <div id="double-booked" class="double-booked" hidden></div>
         <div id="blocks-grid" class="blocks-grid">
           <div class="blocks-grid-status hint">Loading…</div>
           <div class="blocks-grid-table" hidden></div>
@@ -3608,6 +3612,23 @@ function updateExtraBuses(){
     : '<li class="hint">None</li>';
 }
 
+// Buses TransLoc has on two blocks at once (/v1/dispatch/blocks double_booked, e.g. one bus on [01] and Training).
+function renderDoubleBooked(list){
+  const el=document.getElementById('double-booked');
+  if(!el) return;
+  const items=Array.isArray(list)?list:[];
+  if(!items.length){ el.hidden=true; el.textContent=''; return; }
+  el.innerHTML='';
+  for(const entry of items){
+    const bus=String(entry.bus||'').slice(0,3)||entry.vehicle_id;
+    const blocks=(entry.blocks||[]).map(b=>`${b.group}${b.route&&b.route!==b.group?' ('+b.route+')':''} ${b.start||''}–${b.end||''}`);
+    const line=document.createElement('div');
+    line.textContent=`⚠ Bus ${bus} is on two blocks at once in TransLoc: ${blocks.join(' and ')}`;
+    el.appendChild(line);
+  }
+  el.hidden=false;
+}
+
 async function loadBlocks(){
   try{
     await ensureBlockGridReady();
@@ -3620,6 +3641,7 @@ async function loadBlocks(){
     const colorByRoute=new Map(Object.entries(res.color_by_route||{}));
     const routeByBus=new Map(Object.entries(res.route_by_bus||{}));
     const plainLanguageBlocks=Array.isArray(res.plain_language_blocks)?res.plain_language_blocks:[];
+    renderDoubleBooked(res.double_booked);
 
     if(plainLanguageBlocks.length){
       const map=new Map();

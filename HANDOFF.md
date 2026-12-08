@@ -52,6 +52,16 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-07 · [home] · Double-booked buses: warning on /busdispatch + ntfy push to the low-battery topic (DEPLOYED)
+- `app._block_double_bookings(block_groups)`: a bus TransLoc has on two blocks whose trip times overlap (found 142 on
+  [01] Green Line and Training_01 at once). Not flagged: one interlined group ([17]/[10] Purple into Gold Line), a duty
+  listed whole and as a part ([05]/[03] + [03]), pieces that only touch end to start. Training_03 etc. with VehicleID 0
+  have no bus. TransLoc's StartTimeDate epochs are ~2 h off true UTC: only compare them, show TripStartTime/TripEndTime.
+- In `/v1/dispatch/blocks` as `double_booked`; red box above the block grid on /busdispatch (`renderDoubleBooked`).
+- `notify_double_booked` pushes each new conflict once to `NTFY_SOC_TOPIC` (where the low-battery pushes go, the on-duty
+  sup's phone), again only after it clears and comes back or on a new day. Sent list: `/data/double_booked_notified.json`.
+  Tests: `tests/test_block_double_bookings.py`.
+
 ### 2026-12-07 · [home] · ETA health pushes all day: Silver Line's garage hold was missing (FIXED, `7118d6c`); the rest explained
 User: "the notifications keep saying they're bad". Results live on prod now (`/data/eta_watch/health_results.jsonl`; [home]'s local copy stops 10-26). Weekday runs 12-07 breached on all four counts; weekends were fine (on-target 85-98%).
 - **Silver Line ran 1.5-7 min behind our ETAs all day** (JPJ South Lot -250 to -400 s, 721-725 about -100 s; Silver was ~0 every earlier weekday). Cause: `311a3bc` (12-06) mapped garage stop 1077 to BOTH `MCQ` and `NGG`; `uts_blocks._stop_id_to_code` kept one code per stop, the last (NGG), and the sheets say MCQ, so `scheduled_hold_epoch` found no hold. Buses sat at the garage until :15/:45 ([13]) while we showed JPJ South Lot ~48 s away. Fix: `timestop_codes_for_stop` returns every code for a stop and all four sheet matchers accept any of them (`tests/test_uts_blocks.py`). Deployed; live at 17:21 [14]'s JPJ South Lot time includes its 17:30 hold.

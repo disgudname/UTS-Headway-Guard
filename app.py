@@ -6972,9 +6972,14 @@ async def startup():
                             "route_by_bus": route_by_bus,
                             "plain_language_blocks": plain_language_blocks,
                             "vehicle_to_block": vehicle_to_block,
+                            "double_booked": _block_double_bookings(block_groups),
                         }
                         state.blocks_cache_ts = time.time()
                         today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+                        try:
+                            notify_double_booked(state.blocks_cache["double_booked"], today)
+                        except Exception as exc:
+                            print(f"[double_booked] notify error: {exc}")
                         bus_days = state.bus_days.setdefault(today, {})
                         for grp in block_groups:
                             grp_id = str(grp.get("BlockGroupId") or "").strip()
@@ -8508,6 +8513,7 @@ async def dispatch_blocks(request: Request):
             "color_by_route": color_by_route,
             "route_by_bus": route_by_bus,
             "plain_language_blocks": plain_language_blocks,
+            "double_booked": _block_double_bookings(block_groups),
         }
         state.blocks_cache = res
         state.blocks_cache_ts = time.time()
@@ -9687,6 +9693,110 @@ def _build_block_mapping(block_groups: List[Dict[str, Any]]) -> Dict[str, str]:
             if prev is None or len(re.findall(r"\[\d+\]", block_name)) > len(re.findall(r"\[\d+\]", prev)):
                 mapping[str(vid)] = block_name
     return mapping
+
+
+def _block_double_bookings(block_groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Buses TransLoc has on two blocks at the same time (bus 142 on [01] Green and Training on 2026-12-07).
+
+    Times come from each block's trips (StartTimeDate/EndTimeDate: consistent with each other but not true UTC, so
+    only compare them; "start"/"end" are TransLoc's own clock labels for display). Not a conflict: an interlined bus listed under
+    its whole duty and under one part ("[05]/[03]" and "[03]": one group's block numbers contain the other's), two
+    pieces of the same block, and blocks that only touch end to start."""
+    spans: Dict[str, Dict[Tuple[str, str], Dict[str, Any]]] = {}
+    for group in block_groups or []:
+        gid = str(group.get("BlockGroupId") or "").strip()
+        for block in group.get("Blocks") or []:
+            bid = str(block.get("BlockId") or "").strip()
+            route = (block.get("Route") or {}).get("Description") or ""
+            for trip in block.get("Trips") or []:
+                vid = trip.get("VehicleID") or trip.get("VehicleId") or block.get("VehicleId")
+                start = _parse_dotnet_date(trip.get("StartTimeDate") or "")
+                end = _parse_dotnet_date(trip.get("EndTimeDate") or "")
+                if not vid or start is None or end is None:
+                    continue
+                entry = spans.setdefault(str(vid), {}).setdefault((gid, bid), {
+                    "group": gid, "block_id": bid, "route": str(route).strip(),
+                    "bus": normalize_bus_name(trip.get("VehicleName")) or str(vid),
+                    "start_ms": start, "end_ms": end,
+                    "start": trip.get("TripStartTime") or "", "end": trip.get("TripEndTime") or "",
+                })
+                if start < entry["start_ms"]:
+                    entry["start_ms"], entry["start"] = start, trip.get("TripStartTime") or ""
+                if end > entry["end_ms"]:
+                    entry["end_ms"], entry["end"] = end, trip.get("TripEndTime") or ""
+
+    def _nested(a: str, b: str) -> bool:
+        na, nb = set(re.findall(r"\[(\d+)\]", a)), set(re.findall(r"\[(\d+)\]", b))
+        return bool(na and nb) and (na <= nb or nb <= na)
+
+    out: List[Dict[str, Any]] = []
+    for vid, blocks in spans.items():
+        items = sorted(blocks.values(), key=lambda e: e["start_ms"])
+        clash: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for i, a in enumerate(items):
+            for b in items[i + 1:]:
+                if a["group"] == b["group"] or _nested(a["group"], b["group"]):
+                    continue
+                if min(a["end_ms"], b["end_ms"]) - max(a["start_ms"], b["start_ms"]) <= 60_000:
+                    continue
+                clash[(a["group"], a["block_id"])] = a
+                clash[(b["group"], b["block_id"])] = b
+        if clash:
+            blocks_out = sorted(clash.values(), key=lambda e: (e["start_ms"], e["group"]))
+            out.append({"vehicle_id": vid, "bus": blocks_out[0]["bus"], "blocks": blocks_out})
+    out.sort(key=lambda e: str(e["bus"]))
+    return out
+
+
+DOUBLE_BOOKED_NOTIFIED_PATH = os.path.join(PRIMARY_DATA_DIR, "double_booked_notified.json")
+
+
+def _double_booked_text(entry: Dict[str, Any]) -> str:
+    def _one(b: Dict[str, Any]) -> str:
+        route = b.get("route") or ""
+        label = b.get("group") or b.get("block_id") or "?"
+        if route and route != label:
+            label += f" ({route})"
+        return f"{label} {b.get('start') or ''}-{b.get('end') or ''}".strip()
+    return " and ".join(_one(b) for b in entry.get("blocks") or [])
+
+
+def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> None:
+    """Push each new double booking once to the low-battery topic (the on-duty supervisor's phone). A conflict
+    that clears and comes back is pushed again; the sent list is kept in /data so a deploy does not resend it."""
+    if not NTFY_SOC_TOPIC:
+        return
+    try:
+        with open(DOUBLE_BOOKED_NOTIFIED_PATH, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        saved = {}
+    sent = set(saved.get("keys") or []) if saved.get("date") == today else set()
+    current: Dict[str, Dict[str, Any]] = {}
+    for entry in double_booked or []:
+        groups = sorted({str(b.get("group") or "") for b in entry.get("blocks") or []})
+        current[f"{entry.get('vehicle_id')}|{'|'.join(groups)}"] = entry
+    new = [k for k in current if k not in sent]
+    keep = sorted(k for k in sent if k in current) + sorted(new)
+    if new or set(keep) != sent or saved.get("date") != today:
+        try:
+            tmp = DOUBLE_BOOKED_NOTIFIED_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"date": today, "keys": keep}, fh)
+            os.replace(tmp, DOUBLE_BOOKED_NOTIFIED_PATH)
+        except OSError as exc:
+            print(f"[double_booked] could not save sent list: {exc}")
+    for key in new:
+        entry = current[key]
+        bus = str(entry.get("bus") or entry.get("vehicle_id"))[:3]
+        print(f"[double_booked] bus {bus}: {_double_booked_text(entry)}")
+        asyncio.create_task(send_ntfy(
+            f"Bus {bus} is on two blocks at once in TransLoc: {_double_booked_text(entry)}.",
+            title=f"Double-booked: bus {bus}",
+            priority="high",
+            tags="warning",
+            topic=NTFY_SOC_TOPIC,
+        ))
 
 
 def _parse_dotnet_date(date_str: str) -> Optional[int]:
