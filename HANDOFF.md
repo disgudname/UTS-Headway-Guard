@@ -52,6 +52,11 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-08 · [home] · Purple [23] downtime at Lee St measured (analysis only, nothing changed)
+- User asked how long [23] sits at Lee St @ UVA Medical Center. The bus is usually out of service and drops off the [23] group while it sits, so it was followed by bus number. **Truth:** prod replay log 11-10 09:00..12-08 (TransLoc snaps a parked bus onto the stop, so within 60 m for 8+ min = a layover; 39 found). **History:** headway export for routes 72/73/74 back to 03-09 + `/v1/servicecrew` for which bus had [23]. An out-of-service layover there shows as a gap from Lane Rd @ MR-5 to West Complex; gap minus 3 min matched the replay within ~1-2 min on 36 of 39 (3 over by 9-23 min, bus parked somewhere else after). PM gaps at ~17:00 hit every Purple bus (traffic, not layovers): use before-14:00 only.
+- **Result (fall, 08-31..12-08, 69 weekdays):** ~06:30 to ~07:07 on 56 days, median 34 min (middle half 29-38, max 53); ~08:50 to ~09:12 on 56 days, median 23 min (16-28, max 43); ~11:15 for ~10 min on 23 days; ~13:00 twice. About 49 min a day on average (median 53), 56 h in all; 9 days with none (incl. 11-16, 12-01, 12-07: the bus just kept running). Out of service in 28 of 39 replayed layovers. Only a fall thing: March-August had a handful of short ones. Weekday trend Mon 40 -> Fri 55 min/day. The 06:30 one started at ~06:50 the first two weeks of Sept, 06:30 from 09-14 on.
+- Scripts were scratch files and were not kept.
+
 ### 2026-12-07 · [home] · Double-booked buses: warning on /busdispatch + ntfy push to the low-battery topic (DEPLOYED)
 - `app._block_double_bookings(block_groups)`: a bus TransLoc has on two blocks whose trip times overlap (found 142 on
   [01] Green Line and Training_01 at once). Not flagged: one interlined group ([17]/[10] Purple into Gold Line), a duty
