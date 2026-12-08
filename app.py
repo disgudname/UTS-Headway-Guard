@@ -7824,7 +7824,7 @@ async def public_vehicle_drivers():
             "vehicle_drivers": filtered_vehicle_drivers
         }
     except Exception as exc:
-        print(f"[vehicle_drivers] fetch failed: {exc}")
+        print(f"[vehicle_drivers] fetch failed: {_redact_w2w_error(exc)}")
         detail = {
             "message": "vehicle-driver mapping unavailable",
             "reason": str(exc),
@@ -8307,9 +8307,16 @@ def _build_driver_assignments(
     return assignments
 
 
-def _redact_w2w_error(message: str) -> str:
+def _redact_w2w_error(message: Any) -> str:
+    """Hide W2W keys and secret URLs in an error before it is logged or served.
+
+    httpx puts the full request URL, key included, in its error text."""
+    message = str(message) if message is not None else ""
     if not message:
         return message
+    for secret in (W2W_ICAL_URL, W2W_EXPORT_URL, W2W_HISTORY_URL, W2W_KEY):
+        if secret and len(secret) >= 8:
+            message = message.replace(secret, "***")
     redacted = _W2W_KEY_QUERY_RE.sub(r"\1***", message)
     return _W2W_KEY_ENCODED_RE.sub(r"\1***", redacted)
 
@@ -8325,7 +8332,7 @@ def _open_shift_assignments(now: datetime, tz: ZoneInfo) -> Dict[str, Dict[str, 
         rows = log.open_shift_rows(now, first=(now - timedelta(days=1)).date(), last=now.date())
         return _build_driver_assignments(rows, now, tz) if rows else {}
     except Exception as exc:
-        print(f"[w2w-schedule] open shifts unavailable: {exc}")
+        print(f"[w2w-schedule] open shifts unavailable: {_redact_w2w_error(exc)}")
         return {}
 
 
@@ -8381,7 +8388,7 @@ async def dispatch_block_drivers(request: Request):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[block_drivers] fetch failed: {exc}")
+        print(f"[block_drivers] fetch failed: {_redact_w2w_error(exc)}")
         detail = {
             "message": "driver assignments unavailable",
             "reason": _redact_w2w_error(str(exc)),
@@ -8835,7 +8842,7 @@ async def _fetch_vehicle_drivers():
         assignments_by_block = w2w_data.get("assignments_by_block", {})
         unassigned_by_block = w2w_data.get("unassigned_by_block", {})
     except Exception as exc:
-        print(f"[vehicle_drivers] w2w fetch failed: {exc}")
+        print(f"[vehicle_drivers] w2w fetch failed: {_redact_w2w_error(exc)}")
         assignments_by_block = {}
         unassigned_by_block = {}
 
@@ -9233,7 +9240,7 @@ async def dispatch_vehicle_drivers(request: Request):
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[vehicle_drivers] fetch failed: {exc}")
+        print(f"[vehicle_drivers] fetch failed: {_redact_w2w_error(exc)}")
         detail = {
             "message": "vehicle-driver mapping unavailable",
             "reason": str(exc),
@@ -14186,7 +14193,7 @@ async def _fetch_on_duty_personnel() -> Dict[str, Any]:
                 "disabled": True,
             }
     except Exception as exc:
-        print(f"[on_duty] w2w fetch failed: {exc}")
+        print(f"[on_duty] w2w fetch failed: {_redact_w2w_error(exc)}")
         return {
             "supervisors": [],
             "supervisors_next": [],
@@ -14245,7 +14252,7 @@ async def _fetch_on_duty_personnel() -> Dict[str, Any]:
                 if open_log is not None else []
             )
         except Exception as exc:
-            print(f"[on_duty] open shifts unavailable: {exc}")
+            print(f"[on_duty] open shifts unavailable: {_redact_w2w_error(exc)}")
             open_rows = []
         all_open_supervisors = []
         all_open_dispatchers = []
@@ -14353,7 +14360,7 @@ async def _fetch_on_duty_personnel() -> Dict[str, Any]:
         }
 
     except Exception as exc:
-        print(f"[on_duty] raw shift fetch failed: {exc}")
+        print(f"[on_duty] raw shift fetch failed: {_redact_w2w_error(exc)}")
         return {
             "supervisors": [],
             "supervisors_next": [],
