@@ -36,5 +36,33 @@ class TranslocOutageWatchTest(unittest.TestCase):
         self.assertTrue(w.failed(11.0))
 
 
+class W2WBackPushTest(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self._orig_send, self._orig_task = app.send_ntfy, app.asyncio.create_task
+        app.send_ntfy = lambda message, **kw: self.sent.append((kw.get("title"), message))
+        app.asyncio.create_task = lambda result: result
+        app._w2w_outage = app.TranslocOutageWatch(threshold=1)
+
+    def tearDown(self):
+        app.send_ntfy, app.asyncio.create_task = self._orig_send, self._orig_task
+
+    def test_no_push_while_down_one_push_when_back(self):
+        app.note_w2w_poll(RuntimeError("403"), now=1000.0)
+        app.note_w2w_poll(RuntimeError("403"), now=1300.0)
+        self.assertEqual(self.sent, [])
+        app.note_w2w_poll(None, now=1600.0)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "W2W is back")
+        self.assertIn("2 failed polls", self.sent[0][1])
+        app.note_w2w_poll(None, now=1900.0)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_healthy_polls_never_push(self):
+        app.note_w2w_poll(None, now=1.0)
+        app.note_w2w_poll(None, now=2.0)
+        self.assertEqual(self.sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

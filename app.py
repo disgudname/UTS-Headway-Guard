@@ -2046,6 +2046,8 @@ class TranslocOutageWatch:
 
 
 _transloc_outage = TranslocOutageWatch()
+# W2W's API, read by the w2w-schedule poll every W2W_ICAL_POLL_S. Only the "back" push is sent.
+_w2w_outage = TranslocOutageWatch(threshold=1)
 
 
 def _local_hm(ts: float) -> str:
@@ -2074,6 +2076,26 @@ def note_transloc_poll(error: Optional[BaseException], now: Optional[float] = No
         asyncio.create_task(send_ntfy(
             f"Down from {_local_hm(start)} to {_local_hm(now)} ({mins:.1f} min, {polls} failed polls).",
             title="TransLoc is back",
+            tags="white_check_mark",
+        ))
+
+
+def note_w2w_poll(error: Optional[BaseException], now: Optional[float] = None) -> None:
+    """Push once when W2W's API answers again after failing (e.g. behind a Cloudflare challenge)."""
+    now = time.time() if now is None else now
+    if error is not None:
+        if _w2w_outage.failed(now):
+            print(f"[w2w-outage] down since {_local_hm(now)}")
+        return
+    back = _w2w_outage.succeeded()
+    if back:
+        start, polls = back
+        mins = (now - start) / 60
+        print(f"[w2w-outage] back after {mins:.1f} min")
+        asyncio.create_task(send_ntfy(
+            f"Failing since at least {_local_hm(start)}, answering again at {_local_hm(now)} "
+            f"({mins:.0f} min, {polls} failed polls). Driver names should be back.",
+            title="W2W is back",
             tags="white_check_mark",
         ))
 
@@ -7473,11 +7495,14 @@ async def startup():
                             resp.raise_for_status()
                             rows[name] = resp.json().get(name) or []
                     before = len(w2w_schedule_log.filled), len(w2w_schedule_log.unresolved)
+                    note_w2w_poll(None)
                     w2w_schedule_log.apply_api(rows["DailyPositionTotals"], rows["AssignedShiftList"])
                     after = len(w2w_schedule_log.filled), len(w2w_schedule_log.unresolved)
                     if after != before:
                         print(f"[w2w-schedule] open shifts filled from the API: {after[0]}, unexplained gaps: {after[1]}")
                 except Exception as exc:
+                    if len(rows) < 2:  # the fetch itself failed, not the processing after it
+                        note_w2w_poll(exc)
                     rows = {}
                     w2w_schedule_log.last_api_error = _redact_w2w_error(str(exc))
                     print(f"[w2w-schedule] API open-shift check failed: {w2w_schedule_log.last_api_error}")
