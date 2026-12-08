@@ -219,8 +219,11 @@ MAX_SPEED_CEIL  = float(os.getenv("MAX_SPEED_CEIL", "22.0"))
 MPH_TO_MPS      = 0.44704
 DEFAULT_CAP_MPS = 25 * MPH_TO_MPS
 HEADING_JITTER_M = float(os.getenv("HEADING_JITTER_M", "3.0"))
-# Map markers take TransLoc's own Heading at or above this speed (see _assemble_transloc_vehicles)
-DISPLAY_RAW_HEADING_MIN_MPH = float(os.getenv("DISPLAY_RAW_HEADING_MIN_MPH", "5.0"))
+# Map markers (and GTFS-RT bearing) show TransLoc's own Heading from the last report the bus was moving at this speed
+# or more, held while it is slower or stopped (TransLoc sends 0 for 93% of stopped reports). See _note_display_heading.
+DISPLAY_RAW_HEADING_MIN_MPH = float(os.getenv("DISPLAY_RAW_HEADING_MIN_MPH", "2.0"))
+DISPLAY_HEADING_ZERO_MIN_MPH = 5.0       # a Heading of exactly 0 (due north) is believed only this fast
+DISPLAY_HEADING_KEEP_S = 6 * 3600.0      # a bus not seen moving for this long has no remembered heading
 
 # Low clearance lookup around 14th Street bridge
 BRIDGE_LAT = 38.03404931117353
@@ -3219,6 +3222,8 @@ class State:
         # Cache the most recent stabilised heading per vehicle so front-ends
         # can restore orientation immediately on reload.
         self.last_headings: Dict[int, Dict[str, Any]] = {}
+        # vehicle id (str) -> (heading drawn on maps, time.time() it was last set): see _note_display_heading
+        self.display_headings: Dict[str, Tuple[float, float]] = {}
         self.last_headings_dirty: bool = False
         # vehicle id -> [(ts, lat, lon)] for the last FIRST_POLL_TRACK_S, on any route or none (route 0, e.g.
         # pulling out of the garage), so a bus's first poll on a route can tell which way it is going.
@@ -3412,9 +3417,49 @@ def load_vehicle_headings() -> None:
             print(f"[vehicle_headings] error reading {path}: {e}")
             continue
         loaded = decode_vehicle_headings_payload(raw)
+        display = raw.get("_display") if isinstance(raw, dict) else None
+        if isinstance(display, dict):
+            for vid, pair in display.items():
+                try:
+                    state.display_headings[str(vid)] = (float(pair[0]), float(pair[1]))
+                except (TypeError, ValueError, IndexError):
+                    continue
         break
     state.last_headings = loaded
     state.last_headings_dirty = False
+
+
+def _note_display_heading(vid: Any, raw_heading: Any, mph: Any, now: float) -> None:
+    """Remember TransLoc's Heading for a bus while it is really moving, for maps to hold when it stops.
+
+    Replayed over 12-07's vehicle logs: a stopped bus's arrow was more than 45 degrees off the way it had pulled in
+    13% of the time with the old rule (TransLoc's Heading at 5+ mph, else the chord between our last two fixes,
+    which on the last few metres into a stop is short and noisy, and points where the bus WAS going on a turn), and
+    1.3% holding TransLoc's last Heading at 2+ mph. The engine-side Vehicle.heading (headway tracker, pass
+    matching) is untouched."""
+    if vid is None:
+        return
+    h = _coerce_float(raw_heading)
+    speed = _coerce_float(mph)
+    if h is None or speed is None or not math.isfinite(h) or speed < DISPLAY_RAW_HEADING_MIN_MPH:
+        return
+    if h == 0.0 and speed < DISPLAY_HEADING_ZERO_MIN_MPH:
+        return
+    h = normalize_heading_deg(h)
+    old = state.display_headings.get(str(vid))
+    state.display_headings[str(vid)] = (h, now)
+    if old is None or abs(old[0] - h) > 1e-6:
+        state.last_headings_dirty = True
+
+
+def _display_heading(vid: Any, now: Optional[float] = None) -> Optional[float]:
+    """The heading maps should draw for a bus (see _note_display_heading), or None if it hasn't been seen moving."""
+    entry = state.display_headings.get(str(vid)) if vid is not None else None
+    if entry is None:
+        return None
+    if (now if now is not None else time.time()) - entry[1] > DISPLAY_HEADING_KEEP_S:
+        return None
+    return entry[0]
 
 
 SAVED_ARC_MAX_AGE_S = 15 * 60.0  # a saved route position older than this says nothing about where the bus is now
@@ -3451,6 +3496,11 @@ def save_vehicle_headings() -> None:
                 except (TypeError, ValueError):
                     pass
             payload[str(vid)] = record
+        now = time.time()
+        payload["_display"] = {
+            vid: [round(h, 1), round(ts)] for vid, (h, ts) in state.display_headings.items()
+            if now - ts <= DISPLAY_HEADING_KEEP_S
+        }
         payload_json = json.dumps(payload)
     except Exception as e:
         print(f"[vehicle_headings] encode error: {e}")
@@ -6606,6 +6656,8 @@ async def startup():
                                 if v.get("RouteID") and v.get("RouteID") != 0:
                                     fresh.append(v)
                         _record_recent_positions(fresh_all, time.time())
+                        for v in fresh_all:
+                            _note_display_heading(v.get("VehicleID"), v.get("Heading"), v.get("GroundSpeed"), time.time())
                         try:
                             notify_overheight_buses(fresh_all)
                         except Exception as e:
@@ -6816,7 +6868,17 @@ async def startup():
                                     entry["route_id"] = str(veh_rid)
                                     entry["s_pos"] = float(veh.s_pos)
                                     state.last_headings_dirty = True
-                        stale_ids = [vid for vid in list(state.last_headings.keys()) if vid not in current_vehicle_ids]
+                        # Forget a bus only once it has been gone for hours: it drops out of this list for a poll whenever
+                        # its fix is older than STALE_FIX_S (cell dead spots) or it is put on route 0, and wiping its heading
+                        # then made it come back pointing north.
+                        now_ms = time.time() * 1000.0
+                        stale_ids = [
+                            vid for vid, e in list(state.last_headings.items())
+                            if vid not in current_vehicle_ids and (
+                                not isinstance(e, dict) or e.get("updated_at") is None
+                                or now_ms - float(e["updated_at"]) > DISPLAY_HEADING_KEEP_S * 1000.0
+                            )
+                        ]
                         if stale_ids:
                             for vid in stale_ids:
                                 state.last_headings.pop(vid, None)
@@ -10518,20 +10580,15 @@ def _assemble_transloc_vehicles(
         if assigned_rec:
             rid = assigned_rec[0]
             veh = assigned_rec[1]
-            # veh.heading is the chord from the last poll's fix to this one, so on a turn it
-            # points where the bus WAS going. TransLoc's own Heading is the direction at the
-            # fix: use it while the bus is moving, and the chord (which holds through a stop)
-            # when it is slow or stopped, where TransLoc's reads 0 or wanders.
-            raw_heading = _coerce_float(heading)
-            raw_mph = _coerce_float(ground_speed)
-            if not (
-                raw_heading is not None
-                and raw_mph is not None
-                and raw_mph >= DISPLAY_RAW_HEADING_MIN_MPH
-            ):
-                heading = getattr(veh, "heading", heading)
+            # Our own chord heading only for a bus never seen moving (see the held heading below).
+            heading = getattr(veh, "heading", heading)
             ground_speed = veh.ground_mps / MPH_TO_MPS
             seconds = _coerce_float(getattr(veh, "age_s", seconds))
+        # TransLoc's last Heading from while the bus was moving, held through stops (_note_display_heading), for every
+        # bus including ones off route.
+        held = _display_heading(vid)
+        if held is not None:
+            heading = held
         is_stale = bool(seconds is not None and seconds > STALE_FIX_S)
         is_very_stale = False  # Tracks if vehicle is hour+ old
         age_for_filter = _vehicle_age_seconds(
@@ -20835,7 +20892,7 @@ def _gtfs_rt_vehicles(blocks: Dict[str, str], now: float) -> List[gtfs_rt.Vehicl
             vehicle_id=str(vid), label=str(v.get("Name") or vid),
             transloc_route_id=str(rid) if rid not in (None, 0, "0") else None,
             lat=float(v["Latitude"]), lon=float(v["Longitude"]),
-            bearing=float(v["Heading"]) if v.get("Heading") is not None else None,
+            bearing=_display_heading(vid, now),  # held through stops: TransLoc sends 0 for a stopped bus
             speed_mps=float(v.get("GroundSpeed") or 0.0) * MPH_TO_MPS,
             # TransLoc's clock runs a few seconds ahead of ours; a fix stamped after the feed's own time is invalid
             timestamp=min(int(ts_ms / 1000), int(now)) if ts_ms else None,

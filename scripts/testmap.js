@@ -16691,7 +16691,15 @@ TM.registerVisibilityResumeHandler(() => {
                   const routeColor = getRouteColor(routeID) || outOfServiceRouteColor;
                   const glyphColor = computeBusMarkerGlyphColor(routeColor);
                   const fallbackHeading = getVehicleHeadingFallback(vehicleID, heading);
-                  const headingDeg = updateBusMarkerHeading(state, newPosition, fallbackHeading, groundSpeed);
+                  let headingDeg = updateBusMarkerHeading(state, newPosition, fallbackHeading, groundSpeed);
+                  // The server's Heading is TransLoc's own from the last time the bus was moving, held through
+                  // stops (app.py _note_display_heading, 12-08). Better than guessing from movement here, which
+                  // on the last metres into a stop is noisy: draw it whenever there is one.
+                  const feedHeading = Number(heading);
+                  if (heading !== null && heading !== undefined && Number.isFinite(feedHeading)) {
+                      headingDeg = normalizeHeadingDegrees(feedHeading);
+                      state.headingDeg = headingDeg;
+                  }
                   const accessibleLabel = buildBusMarkerAccessibleLabel(busName, headingDeg, groundSpeed);
                   const gpsIsStale = isVehicleGpsStale(v);
                   const isStopped = isBusConsideredStopped(groundSpeed);
