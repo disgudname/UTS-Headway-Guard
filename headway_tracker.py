@@ -213,6 +213,8 @@ class HeadwayTracker:
         self.route_stop_orders: Dict[str, List[str]] = {}
         self.last_route_stop: Dict[Tuple[str, str], str] = {}  # (vid, route_id) -> RouteStopID
         self.visit_route_stop: Dict[Tuple[str, str, str], str] = {}  # (vid, stop_id, route_id) -> RouteStopID
+        # (vid, route_id, RouteStopID) -> when the bus was logged LEAVING it (see route_stops_left)
+        self.left_route_stop: Dict[Tuple[str, str, str], datetime] = {}
 
         # Diagnostics
         self.recent_stop_association_failures: deque = deque(maxlen=25)
@@ -259,6 +261,13 @@ class HeadwayTracker:
                 continue
             out.add((str(vid), str(route_id), str(route_stop_id)))
         return out
+
+    def route_stops_left(self, within_s: float, now: Optional[datetime] = None) -> Set[Tuple[str, str, str]]:
+        """(vehicle_id, route_id, RouteStopID) for every stop a bus was logged leaving in the last within_s seconds."""
+        now = now or datetime.now(timezone.utc)
+        for key in [k for k, ts in list(self.left_route_stop.items()) if (now - ts).total_seconds() > within_s]:
+            self.left_route_stop.pop(key, None)
+        return set(list(self.left_route_stop))
 
     def _route_stop_id_for(
         self, vid: str, stop_point: Optional[StopPoint], stop_id: str, route_id: Optional[str]
@@ -958,6 +967,8 @@ class HeadwayTracker:
 
         # Update tracking
         self._update_departure_tracking(vid, emitted_stop_id if repeat_visit else stop_id, route_id, timestamp)
+        if route_id:
+            self.left_route_stop[(str(vid), str(route_id), str(emitted_stop_id))] = timestamp
 
         # Look up enrichment data
         route_name = self.route_name_lookup(route_id) if self.route_name_lookup else None

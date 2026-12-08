@@ -541,3 +541,17 @@ def test_route_stops_at_only_open_visits_near_and_fresh(tmp_path):
     tracker.visit_route_stop[("13", "200", "58")] = "1077"   # position too old to say
     tracker.last_snapshots["13"] = snap("13", 38.04706, 600)
     assert tracker.route_stops_at(now) == {("33", "58", "1077")}
+
+
+def test_route_stops_left_records_departures_and_forgets_old_ones(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from headway_tracker import HeadwayTracker, StopPoint, VehicleSnapshot
+    from headway_storage import HeadwayStorage
+    tracker = HeadwayTracker(storage=HeadwayStorage(tmp_path))
+    now = datetime(2026, 12, 7, 20, 10, 35, tzinfo=timezone.utc)
+    tracker.stop_lookup["66"] = StopPoint(stop_id="66", lat=38.0365, lon=-78.5055, route_ids={"57"})
+    tracker.visit_route_stop[("30", "66", "57")] = "838"
+    s = VehicleSnapshot(vehicle_id="30", vehicle_name="20131", lat=38.0368, lon=-78.5055, route_id="57", timestamp=now)
+    tracker._create_departure_event("30", s, "66", "57", now, 95.0)
+    assert tracker.route_stops_left(300, now) == {("30", "57", "838")}
+    assert tracker.route_stops_left(300, now + timedelta(seconds=301)) == set()

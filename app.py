@@ -12605,6 +12605,10 @@ LAYOVER_SHOW_PAD_S = float(os.getenv("LAYOVER_SHOW_PAD_S", "0"))
 # under LAYOVER_MIN_S) and a little past the sheet time, so boards say "Here / Leaving soon", not "Due". A bus whose
 # sheet time passed more than this long ago is just late, passing through.
 LAYOVER_AT_STOP_LATE_S = 120.0
+# "Here" only for a bus that is standing still. One the tracker still has at the stop but moving faster than this is
+# pulling in (still "Due") or pulling out: the tracker logs a departure ~10-20 s after a bus goes (Gold Line [11] at
+# Shannon Library, 12-07 20:10), which left "Here" on the board after it had gone.
+AT_STOP_MOVING_MPS = 2.5
 
 
 def _layover_leaves_epoch(
@@ -12655,6 +12659,12 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
             at_stop = tracker.route_stops_at()
         except Exception as exc:
             print(f"[stop-arrivals] at-stop check failed: {exc}")
+    if at_stop:
+        moving = {
+            str(vid) for vehs in state.vehicles_by_route.values() for vid, veh in vehs.items()
+            if (veh.ground_mps or 0.0) >= AT_STOP_MOVING_MPS
+        }
+        at_stop = {k for k in at_stop if k[0] not in moving}
 
     def _times(our_times: List[Dict[str, Any]], rid: Any, rsid: Any) -> List[Dict[str, Any]]:
         out = []
@@ -17981,6 +17991,14 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
         _bus_eta_history.clear()  # nothing polled for a while: readings on file are stale
     _bus_eta_history_at = when_ts
     seen_keys: set = set()
+    # Stops each bus was logged leaving lately: not "Due" there again from just behind (see _bus_eta_left_stop).
+    tracker_left: set = set()
+    _tracker = getattr(app.state, "headway_tracker", None)
+    if _tracker is not None:
+        try:
+            tracker_left = _tracker.route_stops_left(_BUS_ETA_LEFT_HOLD_S)
+        except Exception as exc:
+            print(f"[bus-eta] departed-stop check failed: {exc}")
 
     # Dwell-mode (Purple) buses first: where each is sitting, its dwell function, and, for a bus staged at
     # Lower JPA / Lane, when the bus ahead releases it (purple_release.py).
@@ -18125,7 +18143,10 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
                     continue
                 hist_key = (route_id, str(stop.id), str(vid))
                 left_at = _bus_eta_left_stop.get(hist_key)
-                just_left = left_at is not None and when_ts - left_at < _BUS_ETA_LEFT_HOLD_S
+                just_left = (
+                    (left_at is not None and when_ts - left_at < _BUS_ETA_LEFT_HOLD_S)
+                    or (str(vid), str(route_id), str(stop.id)) in tracker_left
+                )
                 result = _estimate(stop, _behind=not just_left)
                 if result is None:
                     continue

@@ -144,3 +144,24 @@ def test_bus_at_stop_keeps_leave_time_in_its_last_minute(monkeypatch):
     assert times["33"]["LeavesSeconds"] == 40
     assert "LeavesSeconds" not in times["13"]
 
+
+def test_a_moving_bus_is_not_at_the_stop(monkeypatch):
+    # 12-07 20:10: Gold Line bus 30 pulled out of Shannon Library ~12 s before the tracker logged it leaving, and
+    # the board kept "Here" until then. A bus moving at AT_STOP_MOVING_MPS or more is not "Here".
+    class FakeTracker:
+        def route_stops_at(self):
+            return {("30", "57", "838"), ("17", "57", "838")}
+
+    def veh(mps):
+        return app.Vehicle(id=0, name="x", lat=0.0, lon=0.0, ts_ms=0, ground_mps=mps, age_s=0.0)
+
+    monkeypatch.setattr(app.app.state, "headway_tracker", FakeTracker(), raising=False)
+    monkeypatch.setattr(app.state, "vehicles_by_route", {57: {30: veh(5.8), 17: veh(0.0)}}, raising=False)
+    monkeypatch.setattr(app.uts_blocks, "is_loaded", lambda: False)
+    data = [_transloc_entry(57, 838, "Gold Line", [0])]
+    ours = [{"RouteId": "57", "RouteStopId": "838", "Times": [
+        {"VehicleId": "30", "Seconds": 0.0}, {"VehicleId": "17", "Seconds": 0.0}]}]
+    times = {t["VehicleId"]: t for t in _run(data, ["66"], ours, [], monkeypatch)[0]["Times"]}
+    assert "AtStop" not in times["30"]
+    assert times["17"].get("AtStop") is True
+
