@@ -36,3 +36,15 @@ def test_feed_draws_the_held_heading(monkeypatch):
     by_id = {v["VehicleID"]: v for v in out}
     assert by_id[30]["Heading"] == 212.0   # not TransLoc's 0, not our chord's 17
     assert by_id[99]["Heading"] == 0       # never seen moving: TransLoc's value as before
+
+
+def test_parked_all_day_keeps_its_heading(monkeypatch):
+    # The 6 hours count from the last report, not the last move: a parked bus can't have turned.
+    monkeypatch.setattr(app.state, "display_headings", {}, raising=False)
+    app._note_display_heading(30, 212.0, 14.0, 0.0)
+    for t in range(600, 10 * 3600, 600):                  # ten hours parked, reporting every 10 min
+        app._note_display_heading(30, 0, 0.0, float(t))
+    assert app._display_heading(30, 10 * 3600.0) == 212.0
+    # ...but one not heard from at all for 6+ hours has none.
+    assert app._display_heading(30, 10 * 3600.0 + app.DISPLAY_HEADING_KEEP_S + 1) is None
+

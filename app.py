@@ -3441,9 +3441,15 @@ def _note_display_heading(vid: Any, raw_heading: Any, mph: Any, now: float) -> N
         return
     h = _coerce_float(raw_heading)
     speed = _coerce_float(mph)
-    if h is None or speed is None or not math.isfinite(h) or speed < DISPLAY_RAW_HEADING_MIN_MPH:
-        return
-    if h == 0.0 and speed < DISPLAY_HEADING_ZERO_MIN_MPH:
+    if (
+        h is None or speed is None or not math.isfinite(h) or speed < DISPLAY_RAW_HEADING_MIN_MPH
+        or (h == 0.0 and speed < DISPLAY_HEADING_ZERO_MIN_MPH)
+    ):
+        # Not moving: it can't have turned, so the held heading stays good. DISPLAY_HEADING_KEEP_S counts from the
+        # bus's last report, not its last move (a bus parked all day keeps its heading).
+        old = state.display_headings.get(str(vid))
+        if old is not None:
+            state.display_headings[str(vid)] = (old[0], now)
         return
     h = normalize_heading_deg(h)
     old = state.display_headings.get(str(vid))
@@ -3453,7 +3459,8 @@ def _note_display_heading(vid: Any, raw_heading: Any, mph: Any, now: float) -> N
 
 
 def _display_heading(vid: Any, now: Optional[float] = None) -> Optional[float]:
-    """The heading maps should draw for a bus (see _note_display_heading), or None if it hasn't been seen moving."""
+    """The heading maps should draw for a bus (see _note_display_heading), or None if it hasn't been seen moving, or
+    hasn't reported at all for DISPLAY_HEADING_KEEP_S."""
     entry = state.display_headings.get(str(vid)) if vid is not None else None
     if entry is None:
         return None
