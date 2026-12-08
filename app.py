@@ -3367,6 +3367,15 @@ def decode_vehicle_headings_payload(raw: Any) -> Dict[int, Dict[str, Any]]:
             continue
         normalized = normalize_heading_deg(heading_float)
         result[vid] = {"heading": normalized, "updated_at": updated_at}
+        # Where the bus was on its route (see _saved_arc_position), so a restart doesn't lose which pass it is on.
+        if isinstance(entry, dict) and entry.get("route_id") is not None:
+            try:
+                s_pos = float(entry.get("s_pos"))
+            except (TypeError, ValueError):
+                s_pos = None
+            if s_pos is not None and math.isfinite(s_pos):
+                result[vid]["route_id"] = str(entry.get("route_id"))
+                result[vid]["s_pos"] = s_pos
     return result
 
 
@@ -3387,6 +3396,22 @@ def load_vehicle_headings() -> None:
     state.last_headings_dirty = False
 
 
+SAVED_ARC_MAX_AGE_S = 15 * 60.0  # a saved route position older than this says nothing about where the bus is now
+SAVED_ARC_RESAVE_M = 30.0        # re-save a bus's route position once it has moved this far along
+_headings_saved_at = [0.0]       # time.time() of the last save_vehicle_headings from the poll loop
+
+
+def _saved_arc_position(vid: Any, route_id: Any, now_ms: float) -> Optional[float]:
+    """The arc position a bus had on route_id before a restart (saved with its heading), if recent enough."""
+    entry = state.last_headings.get(vid)
+    if not isinstance(entry, dict) or str(entry.get("route_id")) != str(route_id) or entry.get("s_pos") is None:
+        return None
+    updated = entry.get("updated_at")
+    if updated is None or (now_ms - float(updated)) / 1000.0 > SAVED_ARC_MAX_AGE_S:
+        return None
+    return float(entry["s_pos"])
+
+
 def save_vehicle_headings() -> None:
     try:
         payload: Dict[str, Dict[str, Any]] = {}
@@ -3395,6 +3420,9 @@ def save_vehicle_headings() -> None:
             if heading_val is None or not math.isfinite(heading_val):
                 continue
             record: Dict[str, Any] = {"heading": float(heading_val)}
+            if entry.get("route_id") is not None and entry.get("s_pos") is not None:
+                record["route_id"] = str(entry["route_id"])
+                record["s_pos"] = round(float(entry["s_pos"]), 1)
             ts_val = entry.get("updated_at") if isinstance(entry, dict) else None
             if ts_val is not None:
                 try:
@@ -6652,7 +6680,11 @@ async def startup():
                             if prev is None and lat is not None and lon is not None:
                                 # First poll on this route: see FIRST_POLL_TRACK_S.
                                 match_heading = _recent_track_heading(state.recent_positions.get(vid, []), lat, lon)
-                                if match_heading is None:
+                                # After a restart: where it was on this route before it. Buses follow TransLoc's
+                                # stop order; one parked on a two-way road did not turn around while we were down
+                                # (12-07 19:04/19:06 deploys put Gold [09] at the Chapel, across from the Library).
+                                prev_s = _saved_arc_position(vid, rid, tsms)
+                                if prev_s is None and match_heading is None:
                                     if block_windows is None:
                                         block_windows = _vehicle_block_windows()
                                     prev_s = _schedule_pass_hint(
@@ -6730,7 +6762,7 @@ async def startup():
                                     )
                                 )
                         current_vehicle_ids: set[int] = set()
-                        for vehs in new_map.values():
+                        for veh_rid, vehs in new_map.items():
                             for veh in vehs.values():
                                 vid = veh.id
                                 if vid is None:
@@ -6747,6 +6779,7 @@ async def startup():
                                         "updated_at": int(veh.ts_ms),
                                     }
                                     state.last_headings_dirty = True
+                                    entry = state.last_headings[vid]
                                 else:
                                     prev_heading = entry.get("heading")
                                     if prev_heading is None or not math.isfinite(prev_heading) or abs(prev_heading - normalized_heading) > 1e-6:
@@ -6755,13 +6788,23 @@ async def startup():
                                         state.last_headings_dirty = True
                                     else:
                                         entry["updated_at"] = int(veh.ts_ms)
+                                if veh.s_pos is not None and (
+                                    str(entry.get("route_id")) != str(veh_rid)
+                                    or abs(float(entry.get("s_pos") or 0.0) - veh.s_pos) > SAVED_ARC_RESAVE_M
+                                ):
+                                    entry["route_id"] = str(veh_rid)
+                                    entry["s_pos"] = float(veh.s_pos)
+                                    state.last_headings_dirty = True
                         stale_ids = [vid for vid in list(state.last_headings.keys()) if vid not in current_vehicle_ids]
                         if stale_ids:
                             for vid in stale_ids:
                                 state.last_headings.pop(vid, None)
                             state.last_headings_dirty = True
-                        if state.last_headings_dirty:
+                        # Once a minute even when nothing moved: a parked bus's saved time must stay fresh for
+                        # _saved_arc_position after a restart.
+                        if state.last_headings_dirty or time.time() - _headings_saved_at[0] > 60:
                             save_vehicle_headings()
+                            _headings_saved_at[0] = time.time()
                             state.last_headings_dirty = False
                         # Track per-day mileage for all fresh vehicles (including RouteID 0)
                         today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
