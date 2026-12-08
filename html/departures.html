@@ -495,7 +495,8 @@
         fitText(rowsEl);
       }
 
-      // A long destination or notice shrinks just enough to fit its line (to 70% at most)
+      // A long destination or notice shrinks just enough to fit its line (to 60% at most:
+      // 70% left "to Jefferson Park Ave / UVA Hospital" cut off beside "Here" + "Leaving soon")
       // instead of being cut off with an ellipsis. A destination's "to" and "then" lines shrink
       // together, so "then" stays the smaller line. Sizes follow the window height, so this runs
       // again on every resize (going full screen made the text grow past its fitted size).
@@ -509,7 +510,7 @@
           var base = parseFloat(getComputedStyle(box).fontSize);
           var size = base;
           var over = function () { return parts.some(overflows); };
-          while (over() && size > base * 0.7) {
+          while (over() && size > base * 0.6) {
             size -= base * 0.04;
             box.style.fontSize = size + 'px';
           }
