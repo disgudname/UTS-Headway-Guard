@@ -12,7 +12,9 @@
     Arrivals board for a TV (16:9), read from across a room ("Next Buses": the times are when a
     bus GETS here, not when it leaves). One line per arrival, soonest first. A bus that lays over
     here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
-    boxed "Waits here / leaves 4:52" with the sheet time, kept apart from the arrival minutes.
+    boxed "Waits here / 7 min" ("Here for / 5 min" once it is in), kept apart from the arrival minutes.
+    A length, not a clock time: riders remember a time. The wait runs to a minute before the sheet
+    time (LAYOVER_SHOW_PAD_S) and is rounded down, so a bus never leaves before the board said.
     Everything is sized in vh so it scales to any screen.
 
       /departures?code=NGPG          a /feed-codes code (preferred; repoint without touching the TV)
@@ -406,10 +408,12 @@
         var html = shown.map(function (x) {
           var mins = Math.floor(Math.max(0, x.s) / 60);
           var now = mins < 1;
-          var leftS = x.a.leaves === null ? null : x.a.leaves - elapsed;
-          var lay = leftS !== null && leftS > 0
-            ? '<span class="lay"><span class="k">' + (now ? 'Here until' : 'Waits here') + '</span>' +
-              '<span class="v">' + (now ? '' : 'leaves ') + esc(clockText(new Date(fetchedAt + x.a.leaves * 1000))) + '</span></span>'
+          // How long it sits here, rounded down: from now if it is already in, else from its arrival.
+          var waitMin = x.a.leaves === null ? 0
+            : Math.floor((x.a.leaves - elapsed - Math.max(0, x.s)) / 60);
+          var lay = waitMin >= 1
+            ? '<span class="lay"><span class="k">' + (now ? 'Here for' : 'Waits here') + '</span>' +
+              '<span class="v">' + waitMin + ' min</span></span>'
             : '';
           var label = x.a.route;
           var dest = x.a.dest

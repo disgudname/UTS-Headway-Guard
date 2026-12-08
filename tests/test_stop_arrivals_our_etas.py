@@ -86,7 +86,7 @@ def test_feed_code_our_etas_setting(monkeypatch):
 
 
 def test_layover_leave_time_on_our_times(monkeypatch):
-    now = [1_000_000.0]
+    now = [1_000_020.0]  # on a whole minute
     monkeypatch.setattr(app.time, "time", lambda: now[0])
     monkeypatch.setattr(app.uts_blocks, "is_loaded", lambda: True)
     # [13] is due to leave the garage at now+600; [14] has no hold there.
@@ -100,6 +100,7 @@ def test_layover_leave_time_on_our_times(monkeypatch):
     ]}]
     out = _run(data, ["200"], ours, [], monkeypatch)
     times = out[0]["Times"]
-    assert times[0]["LeavesSeconds"] == 600
+    # Sheet leave now+600 s, shown a minute early (LAYOVER_SHOW_PAD_S).
+    assert times[0]["LeavesSeconds"] == 540
     assert "LeavesSeconds" not in times[1]
     assert "LeavesSeconds" not in times[2]

@@ -12554,6 +12554,9 @@ async def transloc_stop_arrivals(
 
 
 LAYOVER_MIN_S = 60.0  # a scheduled wait shorter than this is a normal stop, not a layover
+# Rider-facing leave times are shown this much before the sheet time (user, 12-07: a bus must never
+# leave "early" by what a sign said). Display only: the ETA engine keeps the real sheet time.
+LAYOVER_SHOW_PAD_S = float(os.getenv("LAYOVER_SHOW_PAD_S", "60"))
 
 
 def _layover_leaves_epoch(route_id: Any, route_stop_id: Any, block_id: Optional[str], arrive_ts: float) -> Optional[float]:
@@ -12574,7 +12577,8 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
     them are worthless). A route TransLoc lists nothing for at this stop but we do is added.
     Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through.
     A time for a bus that will sit at this stop (its block's timestop, scheduled to leave a minute
-    or more after it gets there) also carries "LeavesSeconds", seconds until its sheet departure."""
+    or more after it gets there) also carries "LeavesSeconds", seconds until it leaves as shown to riders:
+    the sheet departure less LAYOVER_SHOW_PAD_S."""
     try:
         payload = await eta_uts_stop_arrivals()
     except Exception as exc:
@@ -12595,7 +12599,9 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
             item = {"Seconds": seconds, "Text": "", "IsArriving": False, "VehicleId": t.get("VehicleId")}
             leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds)
             if leaves is not None:
-                item["LeavesSeconds"] = int(round(leaves - now))
+                shown = leaves - LAYOVER_SHOW_PAD_S  # boards round the wait DOWN to whole minutes on top
+                if shown - (now + seconds) >= LAYOVER_MIN_S:
+                    item["LeavesSeconds"] = int(shown - now)
             out.append(item)
         return out
 
