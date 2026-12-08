@@ -104,3 +104,18 @@ def test_layover_leave_time_on_our_times(monkeypatch):
     assert times[0]["LeavesSeconds"] == 540
     assert "LeavesSeconds" not in times[1]
     assert "LeavesSeconds" not in times[2]
+
+
+def test_at_stop_flag_from_tracker(monkeypatch):
+    class FakeTracker:
+        def route_stops_at(self):
+            return {("33", "58", "1077")}
+
+    monkeypatch.setattr(app.app.state, "headway_tracker", FakeTracker(), raising=False)
+    monkeypatch.setattr(app.uts_blocks, "is_loaded", lambda: False)
+    data = [_transloc_entry(58, 1077, "Silver Line", [0])]
+    ours = [{"RouteId": "58", "RouteStopId": "1077", "Times": [
+        {"VehicleId": "33", "Seconds": 0.0}, {"VehicleId": "23", "Seconds": 30.0}]}]
+    times = _run(data, ["200"], ours, [], monkeypatch)[0]["Times"]
+    assert times[0].get("AtStop") is True
+    assert "AtStop" not in times[1]

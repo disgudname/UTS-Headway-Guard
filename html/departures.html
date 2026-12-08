@@ -13,6 +13,8 @@
     bus GETS here, not when it leaves). One line per arrival, soonest first. A bus that lays over
     here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
     boxed "Waits here / 7 min" ("Here for / 5 min" once it is in), kept apart from the arrival minutes.
+    Under a minute out a bus reads "Due"; "Here" only for a laying-over bus the headway tracker has
+    logged arriving and not leaving (AtStop).
     A length, not a clock time: riders remember a time. The wait runs to a minute before the sheet
     time (LAYOVER_SHOW_PAD_S) and is rounded down, so a bus never leaves before the board said.
     Everything is sized in vh so it scales to any screen.
@@ -373,6 +375,7 @@
               // Our ETAs only: seconds until this bus's scheduled departure, when it lays over here.
               leaves: Number.isFinite(Number(t.LeavesSeconds)) && t.LeavesSeconds !== null && t.LeavesSeconds !== undefined
                 ? Number(t.LeavesSeconds) : null,
+              atStop: !!t.AtStop,  // the tracker has logged it arriving here and not leaving
             });
           });
         });
@@ -411,8 +414,10 @@
           // How long it sits here, rounded down: from now if it is already in, else from its arrival.
           var waitMin = x.a.leaves === null ? 0
             : Math.floor((x.a.leaves - elapsed - Math.max(0, x.s)) / 60);
+          // "Here" only for a bus we KNOW is at the stop and is laying over; anything else under a minute is "Due".
+          var here = now && x.a.atStop && waitMin >= 1;
           var lay = waitMin >= 1
-            ? '<span class="lay"><span class="k">' + (now ? 'Here for' : 'Waits here') + '</span>' +
+            ? '<span class="lay"><span class="k">' + (here ? 'Here for' : 'Waits here') + '</span>' +
               '<span class="v">' + waitMin + ' min</span></span>'
             : '';
           var label = x.a.route;
@@ -422,7 +427,7 @@
           return '<div class="row">' +
             '<span class="pill" style="background:' + esc(x.a.color) + ';color:' + textOn(x.a.color) + '">' + esc(label) + '</span>' +
             '<span class="dest">' + dest + '</span>' + lay +
-            '<span class="eta' + (now ? ' now' : '') + '"><span class="num">' + (now ? (lay ? 'Here' : 'Now') : mins) + '</span>' +
+            '<span class="eta' + (now ? ' now' : '') + '"><span class="num">' + (now ? (here ? 'Here' : 'Due') : mins) + '</span>' +
             (now ? '' : '<span class="unit">min</span>') + '</span>' +
             '</div>';
         }).join('');

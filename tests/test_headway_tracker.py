@@ -520,3 +520,24 @@ def test_route_stop_choice_falls_back_without_a_known_previous_stop():
     assert tracker._route_stop_id_for("bus", point, point.stop_id, "R1") == "G1"
     tracker.last_route_stop[("bus", "R1")] = "B"
     assert tracker._route_stop_id_for("bus", point, point.stop_id, "R1") == "G2"
+
+
+def test_route_stops_at_only_open_visits_near_and_fresh(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from headway_tracker import HeadwayTracker, StopPoint, VehicleSnapshot
+    from headway_storage import HeadwayStorage
+    tracker = HeadwayTracker(storage=HeadwayStorage(tmp_path))
+    now = datetime(2026, 12, 7, 19, 0, tzinfo=timezone.utc)
+    tracker.stop_lookup["200"] = StopPoint(stop_id="200", lat=38.04706, lon=-78.5102, route_ids={"58"})
+
+    def snap(vid, lat, ago_s):
+        return VehicleSnapshot(vehicle_id=vid, vehicle_name=vid, lat=lat, lon=-78.5102, route_id="58",
+                               timestamp=now - timedelta(seconds=ago_s))
+
+    tracker.visit_route_stop[("33", "200", "58")] = "1077"   # in, at the curb
+    tracker.last_snapshots["33"] = snap("33", 38.04710, 10)
+    tracker.visit_route_stop[("23", "200", "58")] = "1077"   # departure missed: now 1 km away
+    tracker.last_snapshots["23"] = snap("23", 38.05606, 10)
+    tracker.visit_route_stop[("13", "200", "58")] = "1077"   # position too old to say
+    tracker.last_snapshots["13"] = snap("13", 38.04706, 600)
+    assert tracker.route_stops_at(now) == {("33", "58", "1077")}

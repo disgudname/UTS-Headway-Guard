@@ -12578,7 +12578,8 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
     Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through.
     A time for a bus that will sit at this stop (its block's timestop, scheduled to leave a minute
     or more after it gets there) also carries "LeavesSeconds", seconds until it leaves as shown to riders:
-    the sheet departure less LAYOVER_SHOW_PAD_S."""
+    the sheet departure less LAYOVER_SHOW_PAD_S. "AtStop": true when the headway tracker has logged the bus
+    arriving at this stop and not leaving it (HeadwayTracker.route_stops_at)."""
     try:
         payload = await eta_uts_stop_arrivals()
     except Exception as exc:
@@ -12591,12 +12592,22 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
             ours[(str(a.get("RouteId")), str(a.get("RouteStopId")))] = times
 
     now = time.time()
+    # Buses the headway tracker has logged arriving here and not yet leaving: "AtStop" (boards show "Here").
+    at_stop: set = set()
+    tracker = getattr(app.state, "headway_tracker", None)
+    if tracker is not None:
+        try:
+            at_stop = tracker.route_stops_at()
+        except Exception as exc:
+            print(f"[stop-arrivals] at-stop check failed: {exc}")
 
     def _times(our_times: List[Dict[str, Any]], rid: Any, rsid: Any) -> List[Dict[str, Any]]:
         out = []
         for t in our_times:
             seconds = max(0, int(round(t["Seconds"])))
             item = {"Seconds": seconds, "Text": "", "IsArriving": False, "VehicleId": t.get("VehicleId")}
+            if (str(t.get("VehicleId")), str(rid), str(rsid)) in at_stop:
+                item["AtStop"] = True
             leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds)
             if leaves is not None:
                 shown = leaves - LAYOVER_SHOW_PAD_S  # boards round the wait DOWN to whole minutes on top

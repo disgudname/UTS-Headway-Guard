@@ -240,6 +240,26 @@ class HeadwayTracker:
                 cleaned[rid_s] = seq
         self.route_stop_orders = cleaned
 
+    AT_STOP_MAX_M = 150.0      # a bus logged in at a stop but further than this from it has left (missed departure)
+    AT_STOP_FRESH_S = 180.0    # its last position must be this recent
+
+    def route_stops_at(self, now: Optional[datetime] = None) -> Set[Tuple[str, str, str]]:
+        """(vehicle_id, route_id, RouteStopID) for every bus the tracker has logged ARRIVING at a stop and not yet
+        leaving, still close to it with a fresh position. "We know it is there", not "it should be by now"."""
+        now = now or datetime.now(timezone.utc)
+        out: Set[Tuple[str, str, str]] = set()
+        for (vid, stop_id, route_id), route_stop_id in list(self.visit_route_stop.items()):
+            snap = self.last_snapshots.get(vid)
+            stop = self.stop_lookup.get(stop_id)
+            if snap is None or stop is None:
+                continue
+            if (now - snap.timestamp).total_seconds() > self.AT_STOP_FRESH_S:
+                continue
+            if self._haversine(snap.lat, snap.lon, stop.lat, stop.lon) > self.AT_STOP_MAX_M:
+                continue
+            out.add((str(vid), str(route_id), str(route_stop_id)))
+        return out
+
     def _route_stop_id_for(
         self, vid: str, stop_point: Optional[StopPoint], stop_id: str, route_id: Optional[str]
     ) -> str:
