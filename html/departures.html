@@ -10,7 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@500;600;700;800&display=swap" />
   <!--
     Arrivals board for a TV (16:9), read from across a room ("Next Buses": the times are when a
-    bus GETS here, not when it leaves). One line per arrival, soonest first. A bus that lays over
+    bus GETS here, not when it leaves). One line per arrival, soonest first: "to {next destination}" with
+    "then {the one after}" on a smaller line under it (DestinationThen, UTS only). A bus that lays over
     here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
     boxed "Waits here / 7 min" ("Here for / 5 min" once it is in), kept apart from the arrival minutes.
     Under a minute out a bus reads "Due"; "Here" only for a laying-over bus the headway tracker has
@@ -140,10 +141,18 @@
       min-width: 0;
       font-size: var(--row-fs, 6vh);
       font-weight: 700;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      line-height: 1.15;
+    }
+    .dest .main, .dest .then {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    /* The destination after the next one, on its own smaller line: "then Central Grounds". */
+    .dest .then { font-size: 0.62em; font-weight: 600; }
     .dest .to { font-weight: 500; color: var(--muted); }
     .eta {
       flex: none;
@@ -390,12 +399,15 @@
           if (!stopName && r.StopDescription) stopName = r.StopDescription;
           // Big screen: the long destination names (/route-destinations), short ones as a fallback.
           var dest = r.DirectionLabelLong || r.DirectionLabel || r.DestinationLong || r.Destination || '';
+          // The tagged destination after that one: "to Barracks, then UVA Hospital" (UTS only).
+          var then = dest ? (r.DestinationThenLong || r.DestinationThen || '') : '';
           (r.Times || []).forEach(function (t) {
             var arriving = !!t.IsArriving || String(t.Text || '').trim().toLowerCase() === 'arriving';
             out.push({
               route: r.RouteDescription || 'Route',
               color: r.Color || '#808080',
               dest: dest,
+              then: then,
               seconds: arriving ? 0 : Math.max(0, Number(t.Seconds) || 0),
               // Our ETAs only: seconds until this bus's scheduled departure, when it lays over here.
               leaves: Number.isFinite(Number(t.LeavesSeconds)) && t.LeavesSeconds !== null && t.LeavesSeconds !== undefined
@@ -450,7 +462,8 @@
               : '';
           var label = x.a.route;
           var dest = x.a.dest
-            ? '<span class="to">to </span>' + esc(x.a.dest)
+            ? '<span class="main"><span class="to">to </span>' + esc(x.a.dest) + '</span>' +
+              (x.a.then ? '<span class="then"><span class="to">then </span>' + esc(x.a.then) + '</span>' : '')
             : esc(x.a.route);
           return '<div class="row">' +
             '<span class="pill" style="background:' + esc(x.a.color) + ';color:' + textOn(x.a.color) + '">' + esc(label) + '</span>' +
@@ -485,7 +498,7 @@
       // A long destination or notice shrinks just enough to fit its line (to 70% at most)
       // instead of being cut off with an ellipsis.
       function fitText(rowsEl) {
-        rowsEl.querySelectorAll('.dest, .row.alert .msg').forEach(function (el) {
+        rowsEl.querySelectorAll('.dest .main, .dest .then, .row.alert .msg').forEach(function (el) {
           el.style.fontSize = '';
           var base = parseFloat(getComputedStyle(el).fontSize);
           var size = base;

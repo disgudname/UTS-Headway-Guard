@@ -28,3 +28,21 @@ def test_cat_long_landmark_falls_back_to_short():
         "27", "10", seq, short, long_landmarks={"12": "UVA Hospital"}
     ) == "UVA Hospital"
     assert app_module._next_cat_destination_label("27", "10", seq, short, long_landmarks={}) == "Hospital"
+
+
+def test_then_destination_is_the_tagged_one_after_the_next():
+    # "to Barracks, then UVA Hospital": the next tagged destination after the first, a repeat of the first skipped,
+    # and never the rider's own stop come round again.
+    stops = [{"route_stop_id": str(i), "order": i, "description": ""} for i in range(1, 7)]
+    short = {"57": {"2": "Barracks", "3": "Barracks", "5": "Hospital"}}
+    long = {"57": {"5": "UVA Hospital"}}
+    with patch.object(app_module, "_load_route_destinations", return_value=short),          patch.object(app_module, "_load_dest_long", return_value=long),          patch.object(app_module, "_ordered_route_stops", return_value=stops):
+        assert app_module._next_destination_label(57, 1) == "Barracks"
+        assert app_module._then_destination_label(57, 1) == "Hospital"
+        assert app_module._then_destination_label(57, 1, long=True) == "UVA Hospital"
+        assert app_module._then_destination_label(57, 3) == "Barracks"   # to Hospital, then Barracks
+        assert app_module._then_destination_label(57, 2) == "Hospital"     # stop 3 is Barracks again: to Barracks, then Hospital
+    one = {"57": {"5": "Hospital"}}
+    with patch.object(app_module, "_load_route_destinations", return_value=one),          patch.object(app_module, "_load_dest_long", return_value={}),          patch.object(app_module, "_ordered_route_stops", return_value=stops):
+        assert app_module._then_destination_label(57, 1) is None   # only one destination on the loop
+

@@ -678,33 +678,54 @@ def _repeat_visit_route_stop_ids(routes_raw: Optional[List[Dict[str, Any]]] = No
     return out
 
 
-def _next_destination_label(route_id: Any, route_stop_id: Any, long: bool = False) -> Optional[str]:
+def _upcoming_destination_labels(route_id: Any, route_stop_id: Any, long: bool = False, count: int = 2) -> List[str]:
     """Walk forward from route_stop_id through its route's loop (wrapping past the
-    last stop back to the first) and return the label of the next stop an admin has
-    tagged as a destination at /route-destinations, or None if none is configured.
-    long=True returns that stop's long label instead, falling back to the short one."""
+    last stop back to the first) and return the labels of the next `count` stops an admin
+    has tagged as destinations at /route-destinations, in order, skipping a label that
+    repeats the one before it. long=True gives each stop's long label, falling back to the short one."""
     if route_id is None or route_stop_id is None:
-        return None
+        return []
     labels = _load_route_destinations().get(str(route_id))
     if not labels:
-        return None
+        return []
     ordered = _ordered_route_stops(route_id)
     if not ordered:
-        return None
+        return []
     rsid_str = str(route_stop_id)
     start_idx = next((i for i, s in enumerate(ordered) if s["route_stop_id"] == rsid_str), None)
     if start_idx is None:
-        return None
+        return []
+    long_labels = (_load_dest_long("routes_long").get(str(route_id)) or {}) if long else {}
+    out: List[str] = []
     n = len(ordered)
     for step in range(1, n + 1):
+        if step == n and out:
+            break  # back round to this stop: a "then" that is where the rider already is says nothing
         candidate = ordered[(start_idx + step) % n]
         label = labels.get(candidate["route_stop_id"])
-        if label:
-            if long:
-                long_label = (_load_dest_long("routes_long").get(str(route_id)) or {}).get(candidate["route_stop_id"])
-                return long_label or label
-            return label
-    return None
+        if not label:
+            continue
+        if long:
+            label = long_labels.get(candidate["route_stop_id"]) or label
+        if out and label == out[-1]:
+            continue
+        out.append(label)
+        if len(out) >= count:
+            break
+    return out
+
+
+def _next_destination_label(route_id: Any, route_stop_id: Any, long: bool = False) -> Optional[str]:
+    """The label of the next stop ahead an admin has tagged at /route-destinations (see
+    _upcoming_destination_labels), or None if none is configured."""
+    labels = _upcoming_destination_labels(route_id, route_stop_id, long=long, count=1)
+    return labels[0] if labels else None
+
+
+def _then_destination_label(route_id: Any, route_stop_id: Any, long: bool = False) -> Optional[str]:
+    """The tagged destination after the next one ("to Barracks, then UVA Hospital" on /departures)."""
+    labels = _upcoming_destination_labels(route_id, route_stop_id, long=long, count=2)
+    return labels[1] if len(labels) > 1 else None
 
 
 def _next_cat_destination_label(
@@ -12586,6 +12607,8 @@ async def transloc_stop_arrivals(
             )
             entry["Destination"] = _next_destination_label(route_id, route_stop_id)
             entry["DestinationLong"] = _next_destination_label(route_id, route_stop_id, long=True)
+            entry["DestinationThen"] = _then_destination_label(route_id, route_stop_id)
+            entry["DestinationThenLong"] = _then_destination_label(route_id, route_stop_id, long=True)
             # The route stops here more than once (both directions at one curb): pages show
             # "{route} to {DirectionLabel}" so the two visits read as two rows.
             if str(route_stop_id) in repeat_visits and entry["Destination"]:
@@ -12722,6 +12745,8 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
                 "StopDescription": stop.get("Description") or stop.get("SignVerbiage") or "",
                 "Destination": _next_destination_label(rid, rsid),
                 "DestinationLong": _next_destination_label(rid, rsid, long=True),
+                "DestinationThen": _then_destination_label(rid, rsid),
+                "DestinationThenLong": _then_destination_label(rid, rsid, long=True),
                 "Times": _times(ours[key], rid, rsid),
                 "EtaSource": "ours",
             })
