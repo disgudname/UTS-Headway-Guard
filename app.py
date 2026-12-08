@@ -1980,6 +1980,7 @@ out center;
 # run here so it reaches a phone with no map open. The topic name is the password on
 # ntfy's free tier, so it is a secret; with none set nothing is sent.
 NTFY_TOPIC = (os.getenv("NTFY_TOPIC") or "").strip()
+ETA_NTFY_TOPIC = (os.getenv("ETA_NTFY_TOPIC") or "").strip()  # the ETA health-check verdicts' topic
 # A bus is pushed once per approach: again only after it has been out of the radius this long.
 OVERHEIGHT_NTFY_REARM_S = int(os.getenv("OVERHEIGHT_NTFY_REARM_S", "300"))
 _overheight_last_inside: Dict[str, float] = {}
@@ -2097,6 +2098,7 @@ def note_w2w_poll(error: Optional[BaseException], now: Optional[float] = None) -
             f"({mins:.0f} min, {polls} failed polls). Driver names should be back.",
             title="W2W is back",
             tags="white_check_mark",
+            topic=ETA_NTFY_TOPIC,  # the bus ETA report channel; NTFY_TOPIC when unset
         ))
 
 
