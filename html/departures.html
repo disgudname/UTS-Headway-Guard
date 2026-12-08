@@ -2,15 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Departures</title>
+  <title>Next Buses</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="/media/favicon.ico" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@500;600;700;800&display=swap" />
   <!--
-    Departures board for a TV (16:9), read from across a room. One line per arrival,
-    soonest first. Everything is sized in vh so it scales to any screen.
+    Arrivals board for a TV (16:9), read from across a room ("Next Buses": the times are when a
+    bus GETS here, not when it leaves). One line per arrival, soonest first. A bus that lays over
+    here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
+    boxed "Waits here / leaves 4:52" with the sheet time, kept apart from the arrival minutes.
+    Everything is sized in vh so it scales to any screen.
 
       /departures?code=NGPG          a /feed-codes code (preferred; repoint without touching the TV)
       /departures?stopIDs=200,16     raw stop IDs (TransLoc and/or CAT)
@@ -38,6 +41,8 @@
       --accent: #e57200;
       --alert-bg: #fff4e5;
       --alert-text: #3b2400;
+      --lay-bg: #eef1f8;
+      --lay-edge: #232d4b;
     }
     body.dark {
       --bg: #0b1020;
@@ -48,6 +53,8 @@
       --head-bg: #232d4b;
       --alert-bg: #3a2408;
       --alert-text: #ffe2bf;
+      --lay-bg: #202a4a;
+      --lay-edge: #a9b0c4;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -151,6 +158,31 @@
       margin-top: 0.3vh;
     }
     .eta.now .num { color: var(--accent); }
+    /* Layover: a clock time in a box, so it never reads as another ETA. */
+    .lay {
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 0.8vh 2.2vh;
+      border-radius: 1.2vh;
+      border-left: 1vh solid var(--lay-edge);
+      background: var(--lay-bg);
+      line-height: 1.05;
+      white-space: nowrap;
+    }
+    .lay .k {
+      font-size: 2.6vh;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .lay .v {
+      font-size: 4.4vh;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
     .row.alert {
       background: var(--alert-bg);
       color: var(--alert-text);
@@ -252,7 +284,7 @@
 <body>
   <div class="board">
     <header>
-      <h1>Departures</h1>
+      <h1>Next Buses</h1>
       <div class="stop" id="stop"></div>
       <div class="clock" id="clock"></div>
     </header>
@@ -336,6 +368,9 @@
               color: r.Color || '#808080',
               dest: dest,
               seconds: arriving ? 0 : Math.max(0, Number(t.Seconds) || 0),
+              // Our ETAs only: seconds until this bus's scheduled departure, when it lays over here.
+              leaves: Number.isFinite(Number(t.LeavesSeconds)) && t.LeavesSeconds !== null && t.LeavesSeconds !== undefined
+                ? Number(t.LeavesSeconds) : null,
             });
           });
         });
@@ -371,20 +406,25 @@
         var html = shown.map(function (x) {
           var mins = Math.floor(Math.max(0, x.s) / 60);
           var now = mins < 1;
+          var leftS = x.a.leaves === null ? null : x.a.leaves - elapsed;
+          var lay = leftS !== null && leftS > 0
+            ? '<span class="lay"><span class="k">' + (now ? 'Here until' : 'Waits here') + '</span>' +
+              '<span class="v">' + (now ? '' : 'leaves ') + esc(clockText(new Date(fetchedAt + x.a.leaves * 1000))) + '</span></span>'
+            : '';
           var label = x.a.route;
           var dest = x.a.dest
             ? '<span class="to">to </span>' + esc(x.a.dest)
             : esc(x.a.route);
           return '<div class="row">' +
             '<span class="pill" style="background:' + esc(x.a.color) + ';color:' + textOn(x.a.color) + '">' + esc(label) + '</span>' +
-            '<span class="dest">' + dest + '</span>' +
-            '<span class="eta' + (now ? ' now' : '') + '"><span class="num">' + (now ? 'Now' : mins) + '</span>' +
+            '<span class="dest">' + dest + '</span>' + lay +
+            '<span class="eta' + (now ? ' now' : '') + '"><span class="num">' + (now ? (lay ? 'Here' : 'Now') : mins) + '</span>' +
             (now ? '' : '<span class="unit">min</span>') + '</span>' +
             '</div>';
         }).join('');
 
         if (!shown.length) {
-          html = '<div class="empty">No departures in the next while</div>';
+          html = '<div class="empty">No buses in the next while</div>';
         } else {
           // Keep every line the same height: pad with blank lines up to the board size.
           for (var i = shown.length; i < lines; i++) html += '<div class="row"></div>';

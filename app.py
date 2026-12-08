@@ -12553,12 +12553,28 @@ async def transloc_stop_arrivals(
     return data
 
 
+LAYOVER_MIN_S = 60.0  # a scheduled wait shorter than this is a normal stop, not a layover
+
+
+def _layover_leaves_epoch(route_id: Any, route_stop_id: Any, block_id: Optional[str], arrive_ts: float) -> Optional[float]:
+    """When a bus of block_id reaching (route_id, route_stop_id) at arrive_ts is scheduled to leave, if this is
+    one of its block's timestops and the wait is a real layover (LAYOVER_MIN_S or more); else None."""
+    if not block_id or route_id is None or route_stop_id is None or not uts_blocks.is_loaded():
+        return None
+    leaves = uts_blocks.scheduled_hold_epoch(str(route_id), str(route_stop_id), str(block_id), arrive_ts)
+    if leaves is None or leaves - arrive_ts < LAYOVER_MIN_S:
+        return None
+    return leaves
+
+
 async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[Any]:
     """?eta=ours on /v1/transloc/stop_arrivals: each UTS (route, stop) entry gets our
     engine's Times (/v1/eta/uts_stop_arrivals) in place of TransLoc's. Per route, TransLoc's
     stay when we have nothing for it, and lot shuttles always stay on TransLoc (our ETAs for
     them are worthless). A route TransLoc lists nothing for at this stop but we do is added.
-    Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through."""
+    Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through.
+    A time for a bus that will sit at this stop (its block's timestop, scheduled to leave a minute
+    or more after it gets there) also carries "LeavesSeconds", seconds until its sheet departure."""
     try:
         payload = await eta_uts_stop_arrivals()
     except Exception as exc:
@@ -12570,12 +12586,18 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
         if times:
             ours[(str(a.get("RouteId")), str(a.get("RouteStopId")))] = times
 
-    def _times(our_times: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        return [
-            {"Seconds": max(0, int(round(t["Seconds"]))), "Text": "", "IsArriving": False,
-             "VehicleId": t.get("VehicleId")}
-            for t in our_times
-        ]
+    now = time.time()
+
+    def _times(our_times: List[Dict[str, Any]], rid: Any, rsid: Any) -> List[Dict[str, Any]]:
+        out = []
+        for t in our_times:
+            seconds = max(0, int(round(t["Seconds"])))
+            item = {"Seconds": seconds, "Text": "", "IsArriving": False, "VehicleId": t.get("VehicleId")}
+            leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds)
+            if leaves is not None:
+                item["LeavesSeconds"] = int(round(leaves - now))
+            out.append(item)
+        return out
 
     def _is_shuttle(name: Any) -> bool:
         return "shuttle" in str(name or "").lower()
@@ -12591,7 +12613,7 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
         key = (str(rid), str(rsid))
         seen.add(key)
         if key in ours and not _is_shuttle(entry.get("RouteDescription")):
-            entry["Times"] = _times(ours[key])
+            entry["Times"] = _times(ours[key], rid, rsid)
             entry["EtaSource"] = "ours"
         else:
             entry["EtaSource"] = "transloc"
@@ -12617,7 +12639,7 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
                 "StopDescription": stop.get("Description") or stop.get("SignVerbiage") or "",
                 "Destination": _next_destination_label(rid, rsid),
                 "DestinationLong": _next_destination_label(rid, rsid, long=True),
-                "Times": _times(ours[key]),
+                "Times": _times(ours[key], rid, rsid),
                 "EtaSource": "ours",
             })
     return data

@@ -83,3 +83,23 @@ def test_feed_code_our_etas_setting(monkeypatch):
     assert list(_feed_labels({"stop_ids": ["200"]}, monkeypatch).values()) == [600.0]
     # On: our engine's.
     assert list(_feed_labels({"stop_ids": ["200"], "our_etas": True}, monkeypatch).values()) == [180.0]
+
+
+def test_layover_leave_time_on_our_times(monkeypatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(app.time, "time", lambda: now[0])
+    monkeypatch.setattr(app.uts_blocks, "is_loaded", lambda: True)
+    # [13] is due to leave the garage at now+600; [14] has no hold there.
+    holds = {"[13]": now[0] + 600, "[14]": None}
+    monkeypatch.setattr(app.uts_blocks, "scheduled_hold_epoch", lambda r, s, b, ts: holds[b])
+    data = [_transloc_entry(58, 1077, "Silver Line", [100])]
+    ours = [{"RouteId": "58", "RouteStopId": "1077", "Times": [
+        {"VehicleId": "13", "Seconds": 120.0, "BlockId": "[13]"},
+        {"VehicleId": "23", "Seconds": 500.0, "BlockId": "[14]"},
+        {"VehicleId": "30", "Seconds": 580.0, "BlockId": "[13]"},  # gets there 20 s before: not a layover
+    ]}]
+    out = _run(data, ["200"], ours, [], monkeypatch)
+    times = out[0]["Times"]
+    assert times[0]["LeavesSeconds"] == 600
+    assert "LeavesSeconds" not in times[1]
+    assert "LeavesSeconds" not in times[2]
