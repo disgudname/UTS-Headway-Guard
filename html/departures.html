@@ -25,7 +25,8 @@
       /departures?stopIDs=200,16     raw stop IDs (TransLoc and/or CAT)
       &rows=5                        lines on the board (3-8, default 5)
       &title=North%20Grounds%20Garage   stop name in the header (default: TransLoc's stop name)
-      &theme=dark                    white-on-navy instead of the default light board
+      &theme=auto                    (default) light while the sun is up, white-on-navy after sunset
+      &theme=light / &theme=dark     always light / always navy
       &eta=transloc                  TransLoc's ETAs instead of ours
       &poll=15000                    ms between fetches
       &uvaalert=off                  don't show UVA Emergency Alerts (on by default)
@@ -320,7 +321,29 @@
       var title = params.get('title');
       var eta = params.get('eta') === 'transloc' ? 'transloc' : 'ours';
       var poll = Math.max(5000, parseInt(params.get('poll') || '15000', 10) || 15000);
-      if (params.get('theme') === 'dark') document.body.classList.add('dark');
+      // Light in daylight (dark text on light reads best in direct sun: the NGPG TV gets a lot of it),
+      // navy once the sun is down. Worked out here for Charlottesville, so it follows the seasons.
+      var theme = (params.get('theme') || 'auto').toLowerCase();
+      function sunElevationDeg(date) {
+        var lat = 38.05, lon = -78.51;  // NGPG; the whole service area is close enough
+        var rad = Math.PI / 180;
+        var d = date.getTime() / 86400000 + 2440587.5 - 2451545.0;  // days since J2000
+        var g = (357.529 + 0.98560028 * d) * rad;
+        var q = 280.459 + 0.98564736 * d;
+        var L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+        var e = (23.439 - 0.00000036 * d) * rad;
+        var ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / rad;
+        var dec = Math.asin(Math.sin(e) * Math.sin(L));
+        var gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+        var ha = (gmst * 15 + lon - ra) * rad;
+        return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(ha)) / rad;
+      }
+      function applyTheme() {
+        var dark = theme === 'dark' || (theme !== 'light' && sunElevationDeg(new Date()) < -0.833);  // -0.833: sunset/sunrise
+        document.body.classList.toggle('dark', dark);
+      }
+      applyTheme();
+      setInterval(applyTheme, 60000);
 
       // Type scales with the number of lines so 8 lines still fit and 4 lines get bigger.
       var scale = 6 / rowsWanted;
