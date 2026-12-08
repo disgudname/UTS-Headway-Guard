@@ -77,6 +77,17 @@ PACE_DECAY = 0.6
 PACE_RATIO_MIN = 0.5
 PACE_RATIO_MAX = 3.0
 
+# The bus's live speed is a poor guide to the next few minutes: it reads ~0 at every light and
+# full speed on every straight, and the ETA swung with it (2026-12-07, a rider watched a Silver
+# Line go 5 -> 2 -> 5 -> 1 min: 5.1% of our 10-second updates moved the arrival by a minute or
+# more, TransLoc's 0.3%). So the current (partial) hop is its historical time scaled by the
+# distance left (CURRENT_LEG_HISTORY_WEIGHT 1 = all history, 0 = distance / live speed as
+# before) and the live pace factor on later hops is off. Replayed over that whole day's logs:
+# big jumps 4.6% -> 0.5%, on target 79.7% -> 81.2%, under-5-min within a minute 76.1% -> 77.5%.
+# Live speed still drives a current hop with no history behind it.
+CURRENT_LEG_HISTORY_WEIGHT = 1.0
+PACE_FROM_LIVE = False
+
 # Floor under the vehicle's live speed when projecting its CURRENT (partial)
 # segment, and when comparing its pace to history -- a bus stopped at a light isn't
 # "never arriving," it's just slow; without a floor, along_mps == 0 would make that
@@ -601,6 +612,7 @@ def estimate_stop_eta_s(
     dwell_fn: Optional[Callable[[str, str, float], float]] = None,
     out_of_service_fn: Optional[OutOfServiceFn] = None,
     timestop_drive_fn: Optional[HopTimeFn] = None,
+    allow_arrived_behind: bool = True,
 ) -> Optional[BusEtaEstimate]:
     """Seconds until this vehicle reaches target_stop, or None if the line/target
     don't carry the shape+arc_pos data this needs (e.g. CAT, or a UTS route whose
@@ -666,7 +678,12 @@ def estimate_stop_eta_s(
     if vehicle_lat is not None and vehicle_lon is not None:
         dist_m = haversine_m(vehicle_lat, vehicle_lon, target_stop.lat, target_stop.lon)
         arc_ahead_m = _forward_distance(vehicle_s_pos, target_stop.arc_pos, route_length_m)
-        arc_plausible = arc_ahead_m <= ARRIVING_ARC_WINDOW_M or arc_ahead_m >= route_length_m - ARRIVING_ARC_WINDOW_M
+        # allow_arrived_behind=False: the caller knows this bus has just left target_stop, so a stop just
+        # behind it by arc length really is behind it. Gold Line at NGPG (2026-12-07) drives in and out of the
+        # garage on the same road: a bus that had just left read "Due" again for a minute.
+        arc_plausible = arc_ahead_m <= ARRIVING_ARC_WINDOW_M or (
+            allow_arrived_behind and arc_ahead_m >= route_length_m - ARRIVING_ARC_WINDOW_M
+        )
         if dist_m <= ARRIVING_RADIUS_EXEMPT_M and arc_plausible:
             # Essentially standing on the stop's own coordinates -- skip the
             # sanity check below entirely, it'd just be measuring GPS noise.
@@ -786,6 +803,16 @@ def estimate_stop_eta_s(
             current_leg_s = max(0.0, hold_epoch + SCHEDULED_DEPARTURE_LAG_S - when) + current_leg_s
     else:
         current_leg_s = dist_to_next / projection_mps
+        if CURRENT_LEG_HISTORY_WEIGHT > 0 and hop_time_fn is not None and prev_stop.arc_pos is not None:
+            seg_m = _forward_distance(prev_stop.arc_pos, next_stop.arc_pos, route_length_m)
+            seg_s = hop_time_fn(line.id, prev_stop.id, next_stop.id, when)
+            if seg_m > 0 and seg_s and seg_s > 0:
+                seg_s = max(seg_m / MAX_HOP_SPEED_MPS, min(seg_m / MIN_HOP_SPEED_MPS, seg_s))
+                if is_timestop_fn and is_timestop_fn(line.id, prev_stop.id, when):
+                    seg_s = min(seg_s, _post_hold_hop_cap_s(line.id, prev_stop.id, next_stop.id, seg_m, when, timestop_drive_fn))
+                hist_leg_s = seg_s * min(1.0, dist_to_next / seg_m)
+                w = CURRENT_LEG_HISTORY_WEIGHT
+                current_leg_s = w * hist_leg_s + (1.0 - w) * current_leg_s
 
     # Out-of-service cut-off (see uts_blocks.out_of_service_plan): a block on its last public trip of the
     # day only carries passengers as far as a named stop, then goes to the lot / becomes a Night Pilot block.
@@ -865,7 +892,8 @@ def estimate_stop_eta_s(
 
     pace_ratio = 1.0
     if (
-        not dwelling
+        PACE_FROM_LIVE
+        and not dwelling
         and current_seg_dist
         and current_seg_dist > 0
         and historical_current_seg_s

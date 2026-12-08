@@ -17848,6 +17848,14 @@ _BUS_ETA_SMOOTH_WINDOW = 3
 _BUS_ETA_SMOOTH_MAX_GAP_S = 60.0   # history older than this is stale (bus left service, no one polling)
 _BUS_ETA_SMOOTH_SKIP_BELOW_S = 20.0  # never delay an "arriving now" reading
 _bus_eta_history: Dict[Tuple[str, str, str], List[float]] = {}
+# (route id, stop id, vehicle id) -> last raw ETA, and -> when the ETA went from Due to more than
+# _BUS_ETA_LEFT_JUMP_S (the bus left the stop). For _BUS_ETA_LEFT_HOLD_S after that the engine may not call
+# it Due again from just behind the stop (bus_eta allow_arrived_behind): Gold Line leaves NGPG on the same
+# road it came in on, and read "Due" again for a minute (2026-12-07).
+_bus_eta_last_raw: Dict[Tuple[str, str, str], float] = {}
+_bus_eta_left_stop: Dict[Tuple[str, str, str], float] = {}
+_BUS_ETA_LEFT_JUMP_S = 600.0
+_BUS_ETA_LEFT_HOLD_S = 300.0
 # route id -> {stop id: arc position (m)} from the last ETA pass's lines, for _schedule_pass_hint.
 _bus_eta_stop_arcs: Dict[str, Dict[str, float]] = {}
 # (vehicle id, block id, scheduled last-departure epoch) of buses seen on their out-of-service last-run stretch (see
@@ -18062,7 +18070,7 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
                     veh_hold_fn, at_stop, when_ts - sat_s, when_ts, uts_blocks.EARLY_MATCH_LIMIT_S)
 
             def _estimate(target_stop, _line=line, _veh=veh, _ema=ema_mps, _block=block_id, _hop=veh_hop_fn, _dwell=veh_dwell_fn,
-                          _hold=veh_hold_fn):
+                          _hold=veh_hold_fn, _behind=True):
                 return bus_eta.estimate_stop_eta_s(
                     _line, _veh.s_pos, _ema, target_stop, _hop, when_ts,
                     dwell_fn=_dwell,
@@ -18079,6 +18087,7 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
                     ),
                     out_of_service_fn=uts_blocks.out_of_service_plan if uts_blocks.is_loaded() else None,
                     timestop_drive_fn=timestop_drive_model.lookup if timestop_drive_model is not None else None,
+                    allow_arrived_behind=_behind,
                 )
 
             # Evening route change (Gold/Green/Orange, ~17:45-18:00): a bus about to switch to its post-6PM route
@@ -18101,11 +18110,17 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
             for stop in line.stops:
                 if stop.arc_pos is None or str(stop.id) in hidden_stop_ids:
                     continue
-                result = _estimate(stop)
+                hist_key = (route_id, str(stop.id), str(vid))
+                left_at = _bus_eta_left_stop.get(hist_key)
+                just_left = left_at is not None and when_ts - left_at < _BUS_ETA_LEFT_HOLD_S
+                result = _estimate(stop, _behind=not just_left)
                 if result is None:
                     continue
+                last_raw = _bus_eta_last_raw.get(hist_key)
+                if last_raw is not None and last_raw <= 60.0 and result.seconds > _BUS_ETA_LEFT_JUMP_S:
+                    _bus_eta_left_stop[hist_key] = when_ts
+                _bus_eta_last_raw[hist_key] = result.seconds
                 key = f"{route_id}|{stop.id}"
-                hist_key = (route_id, str(stop.id), str(vid))
                 seen_keys.add(hist_key)
                 seconds = _smooth_bus_eta_seconds(hist_key, when_ts, result.seconds)
                 entry = out.setdefault(
@@ -18127,6 +18142,10 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
         del _oos_handover[done_vid]
     for stale in [k for k in _bus_eta_history if k not in seen_keys]:
         del _bus_eta_history[stale]  # bus/stop pair not predicted this round (bus gone, or no estimate)
+    for stale in [k for k in _bus_eta_last_raw if k not in seen_keys]:
+        del _bus_eta_last_raw[stale]
+    for done in [k for k, at in _bus_eta_left_stop.items() if when_ts - at >= _BUS_ETA_LEFT_HOLD_S]:
+        del _bus_eta_left_stop[done]
 
     repeat_visits = _repeat_visit_route_stop_ids()
     for entry in out.values():

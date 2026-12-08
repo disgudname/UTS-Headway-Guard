@@ -79,7 +79,8 @@ def test_downstream_segments_use_historical_hop_time_when_pace_is_typical():
     assert 175.0 < result.seconds < 185.0
 
 
-def test_running_fast_shrinks_downstream_estimates_with_decay():
+def test_running_fast_shrinks_downstream_estimates_with_decay(monkeypatch):
+    _live_speed_mode(monkeypatch)  # written for the live-speed current hop / pace factor
     line = _line([0, 300, 900, 1200, 1500, 1800])
     hop_time_fn = _flat_hop_time_fn(60.0)  # historical pace: 300m/60s = 5 m/s
     # Vehicle moving twice as fast as historically typical right now.
@@ -303,7 +304,8 @@ def test_arriving_radius_does_not_misfire_on_an_already_passed_nearby_stop():
     assert result.source != "live"
 
 
-def test_arriving_radius_does_not_misfire_on_a_moderate_forward_stop():
+def test_arriving_radius_does_not_misfire_on_a_moderate_forward_stop(monkeypatch):
+    _live_speed_mode(monkeypatch)  # written for the live-speed current hop / pace factor
     # Regression for a real bug found live on Green Line: Hereford Dr @
     # Johnson House sits ~117m from Hereford Dr @ Runk Dining Hall in real
     # coordinates, but ~920m of genuine forward travel away (the first stop of
@@ -633,7 +635,8 @@ def test_hop_history_leaving_a_held_timestop_is_not_double_counted():
     assert plain.seconds > 400.0
 
 
-def test_hop_leaving_a_mapped_timestop_never_carries_layover_even_with_no_hold_scheduled():
+def test_hop_leaving_a_mapped_timestop_never_carries_layover_even_with_no_hold_scheduled(monkeypatch):
+    _live_speed_mode(monkeypatch)  # written for the live-speed current hop / pace factor
     # Regression found live 2026-09-19 (Orange, Saturday): history is pooled across day
     # types, so a stop that holds on weekdays (Pinn Hall: a 550s hop in weekday-evening
     # history) but NOT on a Saturday smuggled its weekday layover into every ETA past it.
@@ -960,3 +963,36 @@ def test_arriving_radius_does_not_fire_round_a_hairpin():
     assert haversine_m(0.0, 0.0, stops[1].lat, stops[1].lon) < eta.ARRIVING_RADIUS_M
     result = eta.estimate_stop_eta_s(line, 0.0, 5.0, stops[1], hop_time_fn=None, when=0.0, vehicle_lat=0.0, vehicle_lon=0.0)
     assert result is not None and result.seconds > 30.0
+
+
+def _live_speed_mode(monkeypatch):
+    """The engine before 2026-12-07: current hop at live speed, live pace factor on later hops."""
+    monkeypatch.setattr(eta, "CURRENT_LEG_HISTORY_WEIGHT", 0.0)
+    monkeypatch.setattr(eta, "PACE_FROM_LIVE", True)
+
+
+def test_live_speed_does_not_move_the_eta():
+    # 2026-12-07: a Silver Line ETA went 5 -> 2 -> 5 -> 1 min as the bus stopped at lights and sped up.
+    # With history behind the hops, a stopped bus and a fast one 3 stops out get the same time.
+    line = _line([0, 300, 600, 900])
+    hop = _flat_hop_time_fn(60.0)
+    stopped = eta.estimate_stop_eta_s(line, 150.0, 0.0, line.stops[3], hop, when=0.0)
+    fast = eta.estimate_stop_eta_s(line, 150.0, 15.0, line.stops[3], hop, when=0.0)
+    assert stopped is not None and fast is not None
+    assert stopped.seconds == fast.seconds
+    # Half of the current hop is left: half its historical 60 s, then two whole hops.
+    assert abs(stopped.seconds - (30.0 + 60.0 + 60.0)) < 0.5
+
+
+def test_just_left_bus_is_not_due_again_from_behind_the_stop():
+    # Gold Line at NGPG (2026-12-07): in and out of the garage on the same road. Same picture as the
+    # self-overlap test above, but the app knows this bus has just left the stop, so the stop behind it
+    # by arc length really is behind it: a full lap, not "Due".
+    line = _line([0, 6000], n=101, step_m=100.0)
+    target = line.stops[1]
+    vehicle_lat, vehicle_lon = target.lat, target.lon - (50.0 / 111_320.0)
+    result = eta.estimate_stop_eta_s(
+        line, 6178.0, 5.0, target, hop_time_fn=lambda *a: None, when=0.0,
+        vehicle_lat=vehicle_lat, vehicle_lon=vehicle_lon, allow_arrived_behind=False,
+    )
+    assert result is not None and result.seconds > 1000.0
