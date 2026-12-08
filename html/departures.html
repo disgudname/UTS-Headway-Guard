@@ -14,7 +14,8 @@
     here (its block's timestop, scheduled to leave a minute or more after it arrives) also shows a
     boxed "Waits here / 7 min" ("Here for / 5 min" once it is in), kept apart from the arrival minutes.
     Under a minute out a bus reads "Due"; "Here" only for a laying-over bus the headway tracker has
-    logged arriving and not leaving (AtStop).
+    logged arriving and not leaving (AtStop); in its last minute or two the box reads "Leaving / soon".
+    Reloads itself when /departures changes on the server (checked every 5 min), so a TV picks up fixes.
     A length, not a clock time: riders remember a time. The wait runs to a minute before the sheet
     time (LAYOVER_SHOW_PAD_S) and is rounded down, so a bus never leaves before the board said.
     Everything is sized in vh so it scales to any screen.
@@ -414,12 +415,15 @@
           // How long it sits here, rounded down: from now if it is already in, else from its arrival.
           var waitMin = x.a.leaves === null ? 0
             : Math.floor((x.a.leaves - elapsed - Math.max(0, x.s)) / 60);
-          // "Here" only for a bus we KNOW is at the stop and is laying over; anything else under a minute is "Due".
-          var here = now && x.a.atStop && waitMin >= 1;
+          // "Here" only for a bus we KNOW is at the stop and is laying over (until its sheet time, when the
+          // server stops sending LeavesSeconds); anything else under a minute is "Due".
+          var here = now && x.a.atStop && x.a.leaves !== null;
           var lay = waitMin >= 1
             ? '<span class="lay"><span class="k">' + (here ? 'Here for' : 'Waits here') + '</span>' +
               '<span class="v">' + waitMin + ' min</span></span>'
-            : '';
+            : here
+              ? '<span class="lay"><span class="k">Leaving</span><span class="v">soon</span></span>'
+              : '';
           var label = x.a.route;
           var dest = x.a.dest
             ? '<span class="to">to </span>' + esc(x.a.dest)
@@ -521,6 +525,21 @@
           })
           .catch(function () { /* keep the last answer until it expires */ });
       }
+
+      // Reload when the page on the server changes (a deploy), only on a good fetch.
+      var pageText = null;
+      function checkForUpdate() {
+        fetch(location.pathname, { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.text() : null; })
+          .then(function (t) {
+            if (!t) return;
+            if (pageText === null) pageText = t;
+            else if (t !== pageText) location.reload();
+          })
+          .catch(function () { /* try again next time */ });
+      }
+      checkForUpdate();
+      setInterval(checkForUpdate, 5 * 60 * 1000);
 
       function refresh() {
         if (!arrivalsUrl) { render(); return; }

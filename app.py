@@ -12621,7 +12621,7 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
     Each entry says which it is in "EtaSource" ("ours" / "transloc"). CAT entries pass through.
     A time for a bus that will sit at this stop (its block's timestop, scheduled to leave a minute
     or more after it gets there) also carries "LeavesSeconds", seconds until it leaves as shown to riders:
-    the sheet departure less LAYOVER_SHOW_PAD_S. "AtStop": true when the headway tracker has logged the bus
+    the sheet departure less LAYOVER_SHOW_PAD_S (0 or less in its last moments, sent until the sheet time). "AtStop": true when the headway tracker has logged the bus
     arriving at this stop and not leaving it (HeadwayTracker.route_stops_at)."""
     try:
         payload = await eta_uts_stop_arrivals()
@@ -12653,9 +12653,9 @@ async def _swap_in_our_etas(data: List[Any], uts_stop_ids: List[str]) -> List[An
                 item["AtStop"] = True
             leaves = _layover_leaves_epoch(rid, rsid, t.get("BlockId"), now + seconds)
             if leaves is not None:
-                shown = leaves - LAYOVER_SHOW_PAD_S  # boards round the wait DOWN to whole minutes on top
-                if shown - (now + seconds) >= LAYOVER_MIN_S:
-                    item["LeavesSeconds"] = int(shown - now)
+                # Until the sheet time, less the pad (boards round DOWN to whole minutes on top). Can reach 0 or
+                # below while the bus still has its last minute or two: boards then say it is about to leave.
+                item["LeavesSeconds"] = int(leaves - LAYOVER_SHOW_PAD_S - now)
             out.append(item)
         return out
 
