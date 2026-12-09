@@ -85,6 +85,32 @@
         "Preston Ave @ Washington Park",
         "Rugby Rd @ Lambeth Ln (Southbound)"
       ]
+    },
+    "66": {
+      "to": "54",
+      "served_names": [
+        "14th Street @ Virginia Ave",
+        "14th Street @ Wertland St (Southbound)",
+        "Alderman Rd @ AFC",
+        "Alderman Rd @ Gooch/Dillard (Northbound)",
+        "Grady Ave @ 10 ½ St",
+        "Grady Ave @ 14th St",
+        "Grady Ave @ 16th St",
+        "Jefferson Park Ave @ Cabell Hall",
+        "Jefferson Park Ave @ Maury Ave",
+        "Jefferson Park Ave @ Montebello Circle",
+        "Jefferson Park Ave @ Shamrock Rd (Southbound)",
+        "Jefferson Park Ave @ West Complex",
+        "Madison Ave @ Grady Ave",
+        "Madison Ave @ Preston Ave",
+        "Maury Ave @ Clark Ct",
+        "McCormick Rd @ Chemistry Building",
+        "McCormick Rd @ Garrett Hall",
+        "McCormick Rd @ UVA Chapel",
+        "Preston Ave @ Washington Park",
+        "Rugby Rd @ Lambeth Ln (Northbound)"
+      ],
+      "_comment": "Exam Service Green Line (66) -> the same post-6PM loop as 68; served_names copied from 68 (2026-12-09)"
     }
   }
 }

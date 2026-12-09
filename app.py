@@ -7613,7 +7613,9 @@ async def startup():
         # "Recess Service" days (fall break etc.) run the Block Package's recess sheets (see uts_blocks._groups_for_day).
         entry = service_schedule.day(d) or {}
         level = str((entry.get("services") or {}).get("UVA Transit") or "").lower()
-        return "recess" if "recess" in level else None
+        if "recess" in level:
+            return "recess"
+        return "exam" if "exam" in level else None  # "Exam Service": the exam sheets (2026-12-09)
 
     uts_blocks.set_service_level_fn(_uts_service_level)
 

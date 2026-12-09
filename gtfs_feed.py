@@ -729,6 +729,8 @@ def build_feed_with_index(inp: Inputs) -> Tuple[Dict[str, List[Dict[str, Any]]],
     for block_id in sorted(inp.blocks):
         block = inp.blocks[block_id]
         for gi, group in enumerate(block.get("weekday_groups") or []):
+            if group.get("service") == "exam":
+                continue  # exam sheets are not in the published feed yet: those days keep the regular trips
             feed.add_block_group(block_id, block, gi, group)
     feed.add_purple()
     tables = feed.tables()

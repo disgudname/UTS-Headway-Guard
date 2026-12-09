@@ -44,6 +44,9 @@ calendar (service_schedule.py) lists as Recess Service, so a block with no
 recess schedule (it doesn't run) gets no holds that day. Otherwise
 config/uts_active_sheets.json's hand-picked "current sheet" is the only
 calendar; keep it pointed at the right sheet for the time of year.
+"Exam Service" works the same way: "exam_sheets" -> groups tagged "service":
+"exam", blocks tagged "has_exam", used only on Exam Service days (added
+2026-12-09; the exam sheets were identical Fall 2025 and Spring 2026).
 """
 
 from __future__ import annotations
@@ -414,8 +417,9 @@ def build(blocks_dir: Path) -> Dict[str, Any]:
         source_files[route_name] = fn
         wb = openpyxl.load_workbook(path, data_only=True)
         recess_sheets = list(cfg.get("recess_sheets") or [])
-        for sheet_name in list(cfg["sheets"]) + recess_sheets:
-            recess = sheet_name in recess_sheets
+        exam_sheets = list(cfg.get("exam_sheets") or [])
+        for sheet_name in list(cfg["sheets"]) + recess_sheets + exam_sheets:
+            service = "recess" if sheet_name in recess_sheets else ("exam" if sheet_name in exam_sheets else None)
             if sheet_name not in wb.sheetnames:
                 print(f"[build_uts_blocks] WARNING: sheet {sheet_name!r} not found in {fn}, skipping")
                 continue
@@ -447,9 +451,11 @@ def build(blocks_dir: Path) -> Dict[str, Any]:
                 )
                 if recess_sheets:
                     entry["has_recess"] = True
+                if exam_sheets:
+                    entry["has_exam"] = True
                 group = {"weekdays": weekdays, "stops": [[t, _alias(code)] for t, code in seq]}
-                if recess:
-                    group["service"] = "recess"
+                if service:
+                    group["service"] = service
                 note = oos_notes.get(block_id)
                 if note:
                     note = {k: (_alias(v) if k.endswith("_code") else v) for k, v in note.items()}

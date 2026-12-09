@@ -154,7 +154,7 @@ def timestop_codes_for_stop(route_id: str, stop_id: str) -> frozenset:
     return _stop_id_to_codes.get((str(route_id), str(stop_id)), frozenset()) | {code}
 
 
-# date -> "recess" on a Recess Service day (fall break etc.), else None. Set by app.py from the UTS service calendar
+# date -> "recess" on a Recess Service day (fall break etc.), "exam" on an Exam Service day, else None. Set by app.py from the UTS service calendar
 # (service_schedule.py); unset (tests, offline tools) every day is a regular day.
 _service_level_fn: Optional[Callable[[date], Optional[str]]] = None
 
@@ -164,25 +164,34 @@ def set_service_level_fn(fn: Optional[Callable[[date], Optional[str]]]) -> None:
     _service_level_fn = fn
 
 
-def _is_recess_day(d: date) -> bool:
+def _special_service(d: date) -> Optional[str]:
+    """"recess" / "exam" on those service days, else None (a regular day)."""
     if _service_level_fn is None:
-        return False
+        return None
     try:
-        return _service_level_fn(d) == "recess"
+        level = _service_level_fn(d)
     except Exception:
-        return False  # a calendar problem must never take the regular schedule away
+        return None  # a calendar problem must never take the regular schedule away
+    return level if level in ("recess", "exam") else None
+
+
+def _is_recess_day(d: date) -> bool:
+    return _special_service(d) == "recess"
 
 
 def _groups_for_day(block: Dict, d: date) -> List[Dict]:
     """The block's schedule groups that apply on date d. On a Recess Service day a block of a route that has a recess
-    schedule (build_uts_blocks.py tags it "has_recess") follows ONLY its recess groups -- none at all if it doesn't run
+    schedule (build_uts_blocks.py tags it "has_recess") follows ONLY its recess groups (an Exam Service day likewise
+    its exam groups, "has_exam") -- none at all if it doesn't run
     during recess (Gold [10]/[12], Orange [06]/[08]); every other day, and every block of a route without one (Silver,
     Night Pilot), follows its regular groups."""
     weekday = d.weekday()
-    recess = bool(block.get("has_recess")) and _is_recess_day(d)
+    special = _special_service(d)
+    if special and not block.get(f"has_{special}"):
+        special = None  # the route has no schedule for that kind of day (Silver, Night Pilot): regular groups
     return [
         g for g in block.get("weekday_groups", [])
-        if weekday in (g.get("weekdays") or []) and (g.get("service") == "recess") == recess
+        if weekday in (g.get("weekdays") or []) and g.get("service") == special
     ]
 
 
@@ -380,7 +389,7 @@ def _visit_index() -> Dict[Tuple[str, str], Dict[int, List[int]]]:
         for block in _blocks.values():
             routes = [str(r) for r in (block.get("route_ids") or [])] or ["*"]
             for group in block.get("weekday_groups", []):
-                if group.get("service") == "recess":
+                if group.get("service"):
                     continue  # regular days only (is_timestop_at is not wired into the live ETA)
                 for weekday in group.get("weekdays") or []:
                     for time_s, code in group.get("stops", []):

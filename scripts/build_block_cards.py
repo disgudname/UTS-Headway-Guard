@@ -465,7 +465,7 @@ def main():
                                         "riders": round(r) if r else None, "miles": round(m) if m else None})
         package = packages.get(f"[{block}]")
         if package:
-            group = next((g for g in package["weekday_groups"] if g.get("service") != "recess" and 2 in g["weekdays"]),
+            group = next((g for g in package["weekday_groups"] if not g.get("service") and 2 in g["weekdays"]),
                          package["weekday_groups"][0])
             # The block package's evening route change, not TransLoc's fixed clock-time flip, is what the bus follows.
             change = (group.get("route_change") or {}).get("leave_s")

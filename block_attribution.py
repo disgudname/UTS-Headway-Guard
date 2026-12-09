@@ -91,7 +91,7 @@ def timetables(day: date, packages: Dict[str, Any], recess: bool) -> Dict[str, D
     out = {}
     for name, package in (packages or {}).items():
         for g in package.get("weekday_groups") or []:
-            if (g.get("service") == "recess") == recess and day.weekday() in g.get("weekdays", []):
+            if g.get("service") == ("recess" if recess else None) and day.weekday() in g.get("weekdays", []):
                 table: Dict[str, List[int]] = collections.defaultdict(list)
                 for sec, code in g.get("stops") or []:
                     table[code].append(sec)

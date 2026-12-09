@@ -564,3 +564,43 @@ def test_two_codes_for_one_stop_match_either_sheet_code(monkeypatch):
 def test_live_config_silver_garage_resolves_to_both_codes():
     uts_blocks._load()
     assert {"MCQ", "NGG"} <= uts_blocks.timestop_codes_for_stop("58", "1077")
+
+
+def _exam_blocks():
+    """Gold [09]: regular CHP 19:15, recess 19:20, exam 19:25. [10] runs on regular days only. Silver [13] has no
+    exam sheet."""
+    return {
+        "[09]": {"route_ids": ["57"], "has_recess": True, "has_exam": True, "weekday_groups": [
+            {"weekdays": [0], "stops": [[19 * 3600 + 15 * 60, "CHP"]]},
+            {"weekdays": [0], "service": "recess", "stops": [[19 * 3600 + 20 * 60, "CHP"]]},
+            {"weekdays": [0], "service": "exam", "stops": [[19 * 3600 + 25 * 60, "CHP"]]},
+        ]},
+        "[10]": {"route_ids": ["57"], "has_recess": True, "has_exam": True, "weekday_groups": [
+            {"weekdays": [0], "stops": [[19 * 3600, "CHP"]]},
+        ]},
+        "[13]": {"route_ids": ["58"], "weekday_groups": [{"weekdays": [0], "stops": [[19 * 3600 + 15 * 60, "PIN"]]}]},
+    }
+
+
+def _exam_setup(monkeypatch, level):
+    monkeypatch.setattr(uts_blocks, "_blocks", _exam_blocks())
+    monkeypatch.setattr(uts_blocks, "_stop_id_to_code", {("57", "820"): "CHP", ("58", "726"): "PIN"})
+    monkeypatch.setattr(uts_blocks, "_service_level_fn", lambda d: level)
+
+
+def test_exam_day_uses_only_the_exam_schedule(monkeypatch):
+    _exam_setup(monkeypatch, "exam")
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[09]", _mon(19, 12)) == _mon(19, 25)
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[10]", _mon(18, 55)) is None  # not running during exams
+
+
+def test_regular_and_recess_days_ignore_the_exam_schedule(monkeypatch):
+    _exam_setup(monkeypatch, None)
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[09]", _mon(19, 12)) == _mon(19, 15)
+    _exam_setup(monkeypatch, "recess")
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[09]", _mon(19, 12)) == _mon(19, 20)
+
+
+def test_route_without_an_exam_schedule_keeps_its_regular_one_during_exams(monkeypatch):
+    _exam_setup(monkeypatch, "exam")
+    assert uts_blocks.scheduled_hold_epoch("58", "726", "[13]", _mon(19, 10)) == _mon(19, 15)
