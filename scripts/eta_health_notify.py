@@ -40,11 +40,12 @@ Line 2 is the headline score, from on_target_pct / tl_on_target_pct: "On target:
 it was 10-15 min away. If those fields are missing, say instead how far off a typical ETA was, in seconds or minutes
 (median_abs_err_s), and leave TransLoc out unless tl_median_err_s is there.
 Line 3 is the missed-bus risk, from late_over_2min_pct (use late_over_2min_pct_excl_near_term_only when present, which
-leaves Purple out): it is the share of ETAs where the bus LEFT more than 2 minutes BEFORE the time shown, i.e. a rider
+leaves Purple and Orange out: they have their own share in routes.<name>.late_over_2min_pct and their own 12% limit,
+so mention Orange's own share only when it is a breach): it is the share of ETAs where the bus LEFT more than 2 minutes BEFORE the time shown, i.e. a rider
 trusting it could have missed the bus. Say it as "1 in N" ETAs (round to a friendly number: 1 in 1,000, 1 in 50...),
 or "none" at 0. The target is under 3 in 100. NEVER call this "late": in plain words it is the bus coming early.
-Line 4, only when "early" shows any over_2min above 0: HOW early, from "early" (Purple and lot shuttles are already
-out of it). Say how many came 5+ and 10+ minutes before the time shown, again as "1 in N" of "early.of" (skip a step
+Line 4, only when "early" shows any over_2min above 0: HOW early, from "early" (Purple, Orange and lot shuttles are
+already out of it). Say how many came 5+ and 10+ minutes before the time shown, again as "1 in N" of "early.of" (skip a step
 that is 0), then the worst bus from "early.worst": bus number, block in brackets, route, the stop and clock time, how
 many minutes early against the time we showed, how many stops it hit ("stops_hit"), and how long riders could see the
 wrong time ("shown_for_s": say it in seconds under 2 minutes, else whole minutes), e.g. "5+ min early: 1 in 9.
@@ -204,11 +205,14 @@ def fallback_summary(last):
     late = d.get("late_over_2min_pct_excl_near_term_only")
     if late is None:
         late = d.get("late_over_2min_pct")
+    apart = sorted({n.split()[0] for n in d.get("scored_separately") or []})
+    if not apart and d.get("purple_in_service"):
+        apart = ["Purple"]
+    not_counting = f" (not counting {' or '.join(apart)})." if apart else "."
     if late:
-        lines.append(f"Bus left before the time shown: 1 in {max(1, round(100 / late))}"
-                     + (" (not counting Purple)." if d.get("purple_in_service") else "."))
+        lines.append(f"Bus left before the time shown: 1 in {max(1, round(100 / late))}" + not_counting)
     elif late is not None:
-        lines.append("No bus left before the time shown" + (" (not counting Purple)." if d.get("purple_in_service") else "."))
+        lines.append("No bus left before the time shown" + not_counting)
 
     kinds, why = [], []
     for cause in d.get("causes") or []:

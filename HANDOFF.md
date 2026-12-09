@@ -52,8 +52,12 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-08 · [home] · ETA health checks: Orange scored on its own (DEPLOYED); Silver Line 35-39% late all day today
+- User: Orange "really throwing the overall scoring off". Rescored 12-04..12-08 prod runs per route (>2 min late, Purple and shuttles out): weekday daytime Orange 7.5-15% vs the other routes together 0.5-5%, so Orange alone added 2-4 points; Orange evenings/weekends ~0%. Now Orange gets its own share and 12% limit like Purple's, out of the global 3% and `early` (see §7). Still judged on median |error| / late bias.
+- **WATCH, not looked into:** Silver Line was 35-39% >2 min late on every 12-08 run from 05:00 (2-7% earlier in the week, 0% at 07:30 weekends). Without Orange the global share is still over 3% today because of it (12-08 15:00: 12.7% without Orange, Gold 10.7% too).
+
 ### 2026-12-08 · [home] · W2W behind a Cloudflare challenge (their side); W2W key no longer printed in logs
-- From at least 17:23 UTC every W2W request (API, home page) got 403 `Cf-Mitigated: challenge` ("Just a moment..."), from Fly AND from [home], with a browser user-agent too. Not our key (expires 2093) or an IP ban. Driver names / rosters are blank until W2W lifts it; no fix on our side, and don't try to get past the challenge.
+- From at least 17:23 UTC every W2W request (API, home page) got 403 `Cf-Mitigated: challenge` ("Just a moment..."), from Fly AND from [home], with a browser user-agent too. Not our key (expires 2093) or an IP ban. Driver names / rosters are blank until W2W lifts it (↳ it did, ~18:09 ET; the back push fired); no fix on our side, and don't try to get past the challenge.
 - Found while looking: the driver/on-duty `fetch failed` prints logged httpx's error text, which carries the full URL with `W2W_KEY`. All W2W failure prints now go through `_redact_w2w_error`, which also blanks the literal key and the secret export/history/iCal URLs. The key that already went to Fly logs was not rotated (user's call).
 - ↳ [home] 18:55 UTC still blocked. Added a one-time "W2W is back" ntfy push (to the bus ETA report topic `ETA_NTFY_TOPIC`, user's pick): `note_w2w_poll` in the w2w-schedule poll, fired by the first good W2W API read after any failed one; no "down" push. Every path is challenged (API, export, history, keyless home page), `robots.txt` is not; challenge type `managed`. The Google calendar feed still works, so /ob runs on the calendar alone meanwhile.
 
@@ -912,6 +916,9 @@ Baseline from the last Saturday run (run 6): overall median error 0 s, median |e
   routes are judged only on median |error| of predictions made **under 5 min out** (90 s) and their own >2 min late share
   (12%), kept out of the overall 3%. Both show under `routes` in the result line (`near_term_median_abs_err_s`,
   `late_over_2min_pct`); the overall figure without Purple is `late_over_2min_pct_excl_near_term_only`;
+- **Orange exception (2026-12-08, user):** both Orange routes get their own >2 min late share (`routes.<Orange
+  ...>.late_over_2min_pct`, limit 12%) and are left out of the overall 3% and of `early` (that key keeps its old name;
+  `scored_separately` lists what was left out). Orange is still judged on median |error| and late bias like any route;
 - a **full-lap flip**: one estimate ~20+ min off while TransLoc is within ~2 min for the same bus/stop, or a
   non-zero "only TransLoc" coverage count (TransLoc predicted a visit we didn't). A "Due" shown within ~300 m / a few
   seconds AFTER the bus passed a stop is display lag, not a flip — the health check exempts it (`flips_just_passed`);

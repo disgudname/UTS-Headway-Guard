@@ -66,6 +66,14 @@ WARMUP_POLLS = 2
 NEAR_TERM_ONLY_ROUTE_PREFIXES = ("Purple Line",)
 NEAR_TERM_S = 300
 NEAR_TERM_MAX_LATE_MISS_PCT = 12.0
+# Orange (both the Pre-6PM line and the Post-6PM/Weekends loop) gets its own too-late share too, kept out of the global
+# one (user, 2026-12-08: "it's really throwing the overall scoring off"). Weekday daytime Orange ran 7.5-15% >2 min late
+# on 12-04..12-08 while the other routes together sat 1-5%, adding 2-4 points to the global share on its own; its
+# evening/weekend runs are ~0%. Unlike Purple it is still judged on every horizon (median |error|, late bias); only the
+# >2 min late share is its own, with the same 12% line that flags a real regression.
+SEPARATELY_SCORED_ROUTE_PREFIXES = ("Orange",)
+SEPARATE_MAX_LATE_MISS_PCT = 12.0
+OWN_LATE_SHARE_PREFIXES = NEAR_TERM_ONLY_ROUTE_PREFIXES + SEPARATELY_SCORED_ROUTE_PREFIXES
 # Telling "the buses ran slow" from "the engine got it wrong" (diagnose(), 2026-10-09). A bus that is simply slower than
 # its history shows as an error that is small close in and grows the further out the prediction was made (10-08 17:00
 # Gold: -14 s under 3 min out, -174 s at 10-20 min). An ETA that is already off under CLOSE_IN_S is not pace, it is the
@@ -339,10 +347,19 @@ def analyze(rows, names, warmup_until=None):
     def near_term_only(rid):
         return names.get(rid, rid).startswith(NEAR_TERM_ONLY_ROUTE_PREFIXES)
 
-    rest = [r["ours"] for r in rows if r["ours"] is not None and not near_term_only(r["key"][0])]
+    def own_late_share(rid):
+        return names.get(rid, rid).startswith(OWN_LATE_SHARE_PREFIXES)
+
+    # The global share leaves out the routes judged on their own share (Purple, Orange). The key keeps its old name
+    # so older results and the notifier still read it.
+    rest = [r["ours"] for r in rows if r["ours"] is not None and not own_late_share(r["key"][0])]
     late_rest = 100.0 * sum(1 for e in rest if e > LATE_MISS_S) / len(rest) if rest else 0.0
     if rest and len(rest) != len(ours):
         out["late_over_2min_pct_excl_near_term_only"] = round(late_rest, 1)
+        out["scored_separately"] = sorted({
+            names.get(r["key"][0], r["key"][0]) for r in rows
+            if r["ours"] is not None and own_late_share(r["key"][0])
+        })
     if late_rest > MAX_LATE_MISS_PCT:
         problems.append(f"{late_rest:.1f}% of predictions >2 min late (limit {MAX_LATE_MISS_PCT}%)")
     for rid, e in by_route.items():
@@ -360,8 +377,14 @@ def analyze(rows, names, warmup_until=None):
                                 f"{statistics.median(abs(x) for x in near):.0f}s (limit {MAX_ROUTE_MEDIAN_ABS_S}s)")
             if route_late > NEAR_TERM_MAX_LATE_MISS_PCT:
                 problems.append(f"{name}: {route_late:.1f}% of predictions >2 min late (limit {NEAR_TERM_MAX_LATE_MISS_PCT}%)")
-        elif statistics.median(abs(x) for x in e) > MAX_ROUTE_MEDIAN_ABS_S:
-            problems.append(f"{name}: median |error| {statistics.median(abs(x) for x in e):.0f}s (limit {MAX_ROUTE_MEDIAN_ABS_S}s)")
+        else:
+            if name.startswith(SEPARATELY_SCORED_ROUTE_PREFIXES):
+                route_late = 100.0 * sum(1 for x in e if x > LATE_MISS_S) / len(e)
+                out["routes"][name]["late_over_2min_pct"] = round(route_late, 1)
+                if route_late > SEPARATE_MAX_LATE_MISS_PCT:
+                    problems.append(f"{name}: {route_late:.1f}% of predictions >2 min late (limit {SEPARATE_MAX_LATE_MISS_PCT}%)")
+            if statistics.median(abs(x) for x in e) > MAX_ROUTE_MEDIAN_ABS_S:
+                problems.append(f"{name}: median |error| {statistics.median(abs(x) for x in e):.0f}s (limit {MAX_ROUTE_MEDIAN_ABS_S}s)")
         if statistics.median(e) > MAX_ROUTE_LATE_BIAS_S:
             problems.append(f"{name}: late bias {statistics.median(e):+.0f}s (limit +{MAX_ROUTE_LATE_BIAS_S}s)")
     if flips:
@@ -380,7 +403,7 @@ def analyze(rows, names, warmup_until=None):
 
 
 # How bad the missed-bus side was, beyond the one 2 min line (user, 2026-10-24: "just how bad buses leaving early
-# are"). Same predictions as late_over_2min_pct_excl_near_term_only: Purple and the lot shuttles are left out.
+# are"). Same predictions as late_over_2min_pct_excl_near_term_only: Purple, Orange and the lot shuttles are left out.
 EARLY_STEPS_S = (120, 300, 600)
 EARLY_WORST = 3
 EARLY_NEW_VISIT_S = 300     # a bus's ETAs for one stop belong to the same visit until the arrival time jumps this much
@@ -391,7 +414,7 @@ def early_detail(rows, names, stops, polls, buses):
     Counts are ETAs (one per poll); "visits" and "worst" count each time a bus passed a stop once, at its worst ETA."""
     def counted(r):
         name = names.get(r["key"][0], r["key"][0])
-        return not name.startswith(NEAR_TERM_ONLY_ROUTE_PREFIXES) and "shuttle" not in name.lower()
+        return not name.startswith(OWN_LATE_SHARE_PREFIXES) and "shuttle" not in name.lower()
 
     judged = [r for r in rows if r["ours"] is not None and counted(r)]
     if not judged:

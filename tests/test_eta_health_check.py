@@ -389,3 +389,29 @@ def test_transloc_predicting_past_a_blocks_scheduled_end_is_planned_not_one_bus(
 def test_a_gap_before_the_blocks_scheduled_end_is_still_a_suspect(monkeypatch):
     d = _transloc_only_run(monkeypatch, arrive_from=1500.0)[0]
     assert d["verdict"] != "PLANNED"
+
+
+def _route_rows(rid, n, late_every):
+    """n rows on route rid; every late_every-th one has the bus 3 min before our ETA (counts as >2 min late)."""
+    return [{
+        "t": 5000.0 + i, "key": (rid, f"{900 + i}", "16"), "remaining": 300.0, "past_m": -500.0,
+        "ours": 180.0 if i % late_every == 0 else 10.0, "tl": 20.0, "ours_s": 300.0, "tl_s": 320.0,
+        "source": "historical",
+    } for i in range(n)]
+
+
+def test_orange_gets_its_own_late_share_out_of_the_global_one():
+    names = {"59": "Gold Line", "60": "Orange Line — Pre-6PM"}
+    rows = _route_rows("59", 100, 1000) + _route_rows("60", 100, 10)  # Gold 1%, Orange 10%
+    out, problems = h.analyze(rows, names)
+    assert out["late_over_2min_pct_excl_near_term_only"] == 1.0
+    assert out["routes"]["Orange Line — Pre-6PM"]["late_over_2min_pct"] == 10.0
+    assert out["scored_separately"] == ["Orange Line — Pre-6PM"]
+    assert not any("late" in p for p in problems)  # 10% is under Orange's own 12% line
+
+
+def test_orange_over_its_own_limit_is_a_breach():
+    names = {"59": "Gold Line", "60": "Orange Line — Pre-6PM"}
+    rows = _route_rows("59", 100, 1000) + _route_rows("60", 100, 5)  # Orange 20%
+    _, problems = h.analyze(rows, names)
+    assert any(p.startswith("Orange Line") and ">2 min late (limit 12.0%)" in p for p in problems)
