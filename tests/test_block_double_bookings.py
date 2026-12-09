@@ -51,6 +51,7 @@ def test_push_goes_once_and_again_after_it_clears(tmp_path, monkeypatch):
     created = []
     monkeypatch.setattr(app, "send_ntfy", fake_send)
     monkeypatch.setattr(app, "NTFY_SOC_TOPIC", "soc-topic")
+    monkeypatch.setattr(app, "DOUBLE_BOOKED_NTFY", True)
     monkeypatch.setattr(app, "DOUBLE_BOOKED_NOTIFIED_PATH", str(tmp_path / "sent.json"))
     monkeypatch.setattr(app.asyncio, "create_task", lambda coro: created.append(coro))
     entry = {"vehicle_id": "24", "bus": "14232", "blocks": [
@@ -67,3 +68,14 @@ def test_push_goes_once_and_again_after_it_clears(tmp_path, monkeypatch):
     assert len(sent) == 2
     assert sent[0][1] == "soc-topic"
     assert "Bus 142" in sent[0][0] and "[01] (Green Line) 07:28 AM-10:00 PM" in sent[0][0]
+
+
+def test_push_is_off_unless_switched_on(tmp_path, monkeypatch):
+    created = []
+    monkeypatch.setattr(app, "NTFY_SOC_TOPIC", "soc-topic")
+    monkeypatch.setattr(app, "DOUBLE_BOOKED_NTFY", False)
+    monkeypatch.setattr(app, "DOUBLE_BOOKED_NOTIFIED_PATH", str(tmp_path / "sent.json"))
+    monkeypatch.setattr(app.asyncio, "create_task", lambda coro: created.append(coro))
+    app.notify_double_booked([{"vehicle_id": "24", "bus": "14232", "blocks": [{"group": "[01]"}, {"group": "[02]"}]}],
+                             "2026-12-08")
+    assert created == []

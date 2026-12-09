@@ -9783,6 +9783,9 @@ def _block_double_bookings(block_groups: List[Dict[str, Any]]) -> List[Dict[str,
 
 
 DOUBLE_BOOKED_NOTIFIED_PATH = os.path.join(PRIMARY_DATA_DIR, "double_booked_notified.json")
+# The phone push is off until it is fixed (user, 2026-12-08: "I think the double booked notifications are broken").
+# DOUBLE_BOOKED_NTFY=1 turns it back on. The /busdispatch box does not depend on it.
+DOUBLE_BOOKED_NTFY = os.getenv("DOUBLE_BOOKED_NTFY", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _double_booked_text(entry: Dict[str, Any]) -> str:
@@ -9798,7 +9801,7 @@ def _double_booked_text(entry: Dict[str, Any]) -> str:
 def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> None:
     """Push each new double booking once to the low-battery topic (the on-duty supervisor's phone). A conflict
     that clears and comes back is pushed again; the sent list is kept in /data so a deploy does not resend it."""
-    if not NTFY_SOC_TOPIC:
+    if not NTFY_SOC_TOPIC or not DOUBLE_BOOKED_NTFY:
         return
     try:
         with open(DOUBLE_BOOKED_NOTIFIED_PATH, encoding="utf-8") as fh:
