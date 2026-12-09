@@ -52,6 +52,7 @@ timestops (e.g. McCormick Rd Dorms) live in config/uts_landmarks.json.
 from __future__ import annotations
 
 import json
+import re
 from bisect import bisect_left
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
@@ -164,6 +165,23 @@ def set_service_level_fn(fn: Optional[Callable[[date], Optional[str]]]) -> None:
     _service_level_fn = fn
 
 
+_BLOCK_NUMBER_RE = re.compile(r"\[\d+\]")
+
+
+def _block(block_id: Optional[str]) -> Optional[Dict]:
+    """The block package for a TransLoc block name. TransLoc adds words for special service ("[09] Exam",
+    "[13] Detour", 2026-12-09); the package is keyed "[09]", so a name with exactly one block number falls back to
+    it. A name with two numbers ("[05]/[03]") is never guessed here: the caller resolves which one is running."""
+    if not block_id:
+        return None
+    block = _blocks.get(block_id)
+    if block is None:
+        numbers = _BLOCK_NUMBER_RE.findall(str(block_id))
+        if len(numbers) == 1:
+            block = _blocks.get(numbers[0])
+    return block
+
+
 def _special_service(d: date) -> Optional[str]:
     """"recess" / "exam" on those service days, else None (a regular day)."""
     if _service_level_fn is None:
@@ -226,7 +244,7 @@ def scheduled_hold_epoch(
     codes = timestop_codes_for_stop(route_id, stop_id)
     if not codes:
         return None
-    block = _blocks.get(block_id)
+    block = _block(block_id)
     if not block:
         return None
 
@@ -302,7 +320,7 @@ def next_block_timestop(
     """(scheduled epoch, StopID) of block_id's earliest sheet entry at or after after_ts - slack_s that is a mapped
     timestop on route_id. app.py uses it to tell which pass of a two-way road a bus that has just joined a route is
     on, when it has not moved recently enough to have a heading (2026-10-13 05:00, Gold [09] parked overnight)."""
-    block = _blocks.get(block_id) if block_id else None
+    block = _block(block_id)
     if not block or not _block_serves_route(block, route_id):
         return None
     d = datetime.fromtimestamp(after_ts, tz=NY_TZ).date()
@@ -454,7 +472,7 @@ def out_of_service_plan(
     None if the block has no note today, the cut-off can't be resolved to a stop on this
     route (an unmapped stop just leaves the feature off -- never wrong, only a no-op), or
     the note's departure is not within a few hours of `when`."""
-    block = _blocks.get(block_id) if block_id else None
+    block = _block(block_id)
     if not block or not _block_serves_route(block, route_id):
         return None
     local_dt = datetime.fromtimestamp(when, tz=NY_TZ)
@@ -503,7 +521,7 @@ def route_change_plan(
     is not within about an hour before / ten minutes after the change (an unmapped stop or missing stop list just
     leaves the feature off -- never wrong, only a no-op)."""
     pair = _evening_pairs.get(str(route_id))
-    block = _blocks.get(block_id) if block_id else None
+    block = _block(block_id)
     if not pair or not pair.get("served_names") or not block or not _block_serves_route(block, route_id):
         return None
     if pair.get("to") and str(pair["to"]) not in (block.get("route_ids") or [str(pair["to"])]):
@@ -557,7 +575,7 @@ def block_mismatches_route(block_id: Optional[str], route_id: str) -> bool:
     TransLoc still lists on Orange 55 for the minutes after its 22:00 handover. A route id no block family mentions
     (a schedule variant TransLoc minted that config/uts_route_ids.json has not caught up with) is never a mismatch, so a
     stale config can only leave a bus predicted as before, never blank one."""
-    block = _blocks.get(block_id) if block_id else None
+    block = _block(block_id)
     family = [str(r) for r in (block.get("route_ids") or [])] if block else []
     if not family or str(route_id) in family:
         return False
@@ -566,7 +584,7 @@ def block_mismatches_route(block_id: Optional[str], route_id: str) -> bool:
 
 def block_runs_route(block_id: Optional[str], route_id: str) -> bool:
     """True if this block has a schedule and its route family lists route_id."""
-    block = _blocks.get(block_id) if block_id else None
+    block = _block(block_id)
     return bool(block) and str(route_id) in [str(r) for r in (block.get("route_ids") or [])]
 
 

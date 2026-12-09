@@ -20,6 +20,7 @@ Pure: app.py passes in the vehicles, ETAs, notices and clock.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -85,7 +86,12 @@ def blocks_by_vehicle(payload: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _block_label(block: Optional[str]) -> Optional[str]:
-    return block.strip().strip("[]") if block else None
+    if not block:
+        return None
+    numbers = re.findall(r"\[(\d+)\]", block)
+    if len(numbers) == 1:
+        return numbers[0]  # "[09] Exam" / "[13] Detour" (TransLoc's special-service names) -> "09"
+    return block.strip().strip("[]")
 
 
 def match_trip(

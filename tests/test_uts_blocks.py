@@ -604,3 +604,11 @@ def test_regular_and_recess_days_ignore_the_exam_schedule(monkeypatch):
 def test_route_without_an_exam_schedule_keeps_its_regular_one_during_exams(monkeypatch):
     _exam_setup(monkeypatch, "exam")
     assert uts_blocks.scheduled_hold_epoch("58", "726", "[13]", _mon(19, 10)) == _mon(19, 15)
+
+
+def test_transloc_special_service_names_find_their_block(monkeypatch):
+    # 2026-12-09: TransLoc names exam / detour blocks "[09] Exam", "[13] Detour"; the packages are keyed "[09]".
+    _exam_setup(monkeypatch, "exam")
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[09] Exam", _mon(19, 12)) == _mon(19, 25)
+    assert uts_blocks.scheduled_hold_epoch("58", "726", "[13] Detour", _mon(19, 10)) == _mon(19, 15)
+    assert uts_blocks.scheduled_hold_epoch("57", "820", "[09]/[13]", _mon(19, 12)) is None  # two numbers: no guess
