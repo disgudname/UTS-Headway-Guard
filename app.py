@@ -6996,7 +6996,7 @@ async def startup():
                             "route_by_bus": route_by_bus,
                             "plain_language_blocks": plain_language_blocks,
                             "vehicle_to_block": vehicle_to_block,
-                            "double_booked": _block_double_bookings(block_groups),
+                            "double_booked": _block_double_bookings(block_groups, int(time.time() * 1000)),
                         }
                         state.blocks_cache_ts = time.time()
                         today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
@@ -8547,7 +8547,7 @@ async def dispatch_blocks(request: Request):
             "color_by_route": color_by_route,
             "route_by_bus": route_by_bus,
             "plain_language_blocks": plain_language_blocks,
-            "double_booked": _block_double_bookings(block_groups),
+            "double_booked": _block_double_bookings(block_groups, int(time.time() * 1000)),
         }
         state.blocks_cache = res
         state.blocks_cache_ts = time.time()
@@ -9729,16 +9729,52 @@ def _build_block_mapping(block_groups: List[Dict[str, Any]]) -> Dict[str, str]:
     return mapping
 
 
-def _block_double_bookings(block_groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Buses TransLoc has on two blocks at the same time (bus 142 on [01] Green and Training on 2026-12-07).
+def _transloc_frame_offset_ms(block_groups: List[Dict[str, Any]], service_date: date) -> int:
+    """How far TransLoc's StartTimeDate epochs sit from true time (about +2 h): the median, over trips, of epoch minus
+    the true time of the trip's own clock label on service_date, rounded to 30 min. 0 when no label parses."""
+    diffs: List[int] = []
+    for group in block_groups or []:
+        for block in group.get("Blocks") or []:
+            for trip in block.get("Trips") or []:
+                start = _parse_dotnet_date(trip.get("StartTimeDate") or "")
+                try:
+                    clock = datetime.strptime(str(trip.get("TripStartTime") or "").strip(), "%I:%M %p").time()
+                except ValueError:
+                    continue
+                if start is None:
+                    continue
+                real = datetime.combine(service_date, clock, tzinfo=ZoneInfo("America/New_York"))
+                diffs.append(start - int(real.timestamp() * 1000))
+    if not diffs:
+        return 0
+    step = 30 * 60_000
+    return round(sorted(diffs)[len(diffs) // 2] / step) * step
+
+
+def _block_double_bookings(
+    block_groups: List[Dict[str, Any]], now_ms: Optional[int] = None, service_date: Optional[date] = None,
+) -> List[Dict[str, Any]]:
+    """Buses TransLoc has on two blocks at the same time.
+
+    TransLoc keeps ONE bus per block for the whole day: a bus moved to another block shows on it from the block's
+    first trip, so a normal swap (17732 off [22] PM at 20:00 onto the rest of [09] Gold, 2026-12-08) looked like a
+    clash over the morning. With now_ms (true epoch ms), only blocks running at that moment count. Only numbered
+    service groups ("[09]", "[22] PM") count: Charter, Training, Friday Football and UTS Test Rte are all-day
+    placeholders a bus is parked on (185 on Charter and [17] PM, 12-08; 142 on [01] and Training, 12-07).
 
     Times come from each block's trips (StartTimeDate/EndTimeDate: consistent with each other but not true UTC, so
     only compare them; "start"/"end" are TransLoc's own clock labels for display). Not a conflict: an interlined bus listed under
     its whole duty and under one part ("[05]/[03]" and "[03]": one group's block numbers contain the other's), two
     pieces of the same block, and blocks that only touch end to start."""
+    now_frame: Optional[int] = None
+    if now_ms is not None:
+        day = service_date or datetime.fromtimestamp(now_ms / 1000, ZoneInfo("America/New_York")).date()
+        now_frame = now_ms + _transloc_frame_offset_ms(block_groups, day)
     spans: Dict[str, Dict[Tuple[str, str], Dict[str, Any]]] = {}
     for group in block_groups or []:
         gid = str(group.get("BlockGroupId") or "").strip()
+        if not re.search(r"\[\d+\]", gid):
+            continue
         for block in group.get("Blocks") or []:
             bid = str(block.get("BlockId") or "").strip()
             route = (block.get("Route") or {}).get("Description") or ""
@@ -9773,6 +9809,8 @@ def _block_double_bookings(block_groups: List[Dict[str, Any]]) -> List[Dict[str,
                     continue
                 if min(a["end_ms"], b["end_ms"]) - max(a["start_ms"], b["start_ms"]) <= 60_000:
                     continue
+                if now_frame is not None and not all(e["start_ms"] <= now_frame < e["end_ms"] for e in (a, b)):
+                    continue
                 clash[(a["group"], a["block_id"])] = a
                 clash[(b["group"], b["block_id"])] = b
         if clash:
@@ -9783,9 +9821,9 @@ def _block_double_bookings(block_groups: List[Dict[str, Any]]) -> List[Dict[str,
 
 
 DOUBLE_BOOKED_NOTIFIED_PATH = os.path.join(PRIMARY_DATA_DIR, "double_booked_notified.json")
-# The phone push is off until it is fixed (user, 2026-12-08: "I think the double booked notifications are broken").
-# DOUBLE_BOOKED_NTFY=1 turns it back on. The /busdispatch box does not depend on it.
-DOUBLE_BOOKED_NTFY = os.getenv("DOUBLE_BOOKED_NTFY", "").strip().lower() in ("1", "true", "yes", "on")
+# The phone push goes to the bus ETA report channel (user, 2026-12-08, after the false alarms were fixed).
+# DOUBLE_BOOKED_NTFY=0 turns it off. The /busdispatch box does not depend on it.
+DOUBLE_BOOKED_NTFY = os.getenv("DOUBLE_BOOKED_NTFY", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _double_booked_text(entry: Dict[str, Any]) -> str:
@@ -9799,9 +9837,9 @@ def _double_booked_text(entry: Dict[str, Any]) -> str:
 
 
 def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> None:
-    """Push each new double booking once to the low-battery topic (the on-duty supervisor's phone). A conflict
-    that clears and comes back is pushed again; the sent list is kept in /data so a deploy does not resend it."""
-    if not NTFY_SOC_TOPIC or not DOUBLE_BOOKED_NTFY:
+    """Push each new double booking once to the bus ETA report topic (ETA_NTFY_TOPIC). A conflict that clears and
+    comes back is pushed again; the sent list is kept in /data so a deploy does not resend it."""
+    if not (ETA_NTFY_TOPIC or NTFY_TOPIC) or not DOUBLE_BOOKED_NTFY:
         return
     try:
         with open(DOUBLE_BOOKED_NOTIFIED_PATH, encoding="utf-8") as fh:
@@ -9832,7 +9870,7 @@ def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> Non
             title=f"Double-booked: bus {bus}",
             priority="high",
             tags="warning",
-            topic=NTFY_SOC_TOPIC,
+            topic=ETA_NTFY_TOPIC,
         ))
 
 

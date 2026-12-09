@@ -75,6 +75,13 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - `notify_double_booked` pushes each new conflict once to `NTFY_SOC_TOPIC` (where the low-battery pushes go, the on-duty
   sup's phone), again only after it clears and comes back or on a new day. Sent list: `/data/double_booked_notified.json`.
   Tests: `tests/test_block_double_bookings.py`.
+- ↳ [home] 12-08 evening: FALSE ALARMS, fixed. TransLoc keeps ONE bus per block for the whole day, so a normal swap reads
+  as a clash: 17732 went off [22] PM at 20:00 onto the rest of [09] Gold and was pushed at 20:06 as on [09] 05:00-22:00
+  + [22] AM + [22] PM; 185 on Charter (all-day 00:00-23:59) + [17] PM at 20:14. The 12-07 case (142 on [01] + Training)
+  was the same kind. Now: only blocks running at that moment count (`now_ms`, put in TransLoc's frame by
+  `_transloc_frame_offset_ms`, ~+2 h, from the trips' own clock labels), and only numbered service groups (`[NN]`), so
+  Charter / Training / Friday Football / UTS Test Rte never count. Push moved to the bus ETA report topic
+  (`ETA_NTFY_TOPIC`, user's call); `DOUBLE_BOOKED_NTFY=0` turns it off.
 
 ### 2026-12-07 · [home] · ETA health pushes all day: Silver Line's garage hold was missing (FIXED, `7118d6c`); the rest explained
 User: "the notifications keep saying they're bad". Results live on prod now (`/data/eta_watch/health_results.jsonl`; [home]'s local copy stops 10-26). Weekday runs 12-07 breached on all four counts; weekends were fine (on-target 85-98%).
