@@ -63,7 +63,7 @@ def test_interlined_and_back_to_back_blocks_are_not_flagged():
     assert app._block_double_bookings(groups) == []
 
 
-def test_push_goes_once_and_again_after_it_clears(tmp_path, monkeypatch):
+def test_push_goes_once_per_bus_and_again_after_it_clears(tmp_path, monkeypatch):
     sent = []
 
     async def fake_send(message, **kw):
@@ -80,10 +80,14 @@ def test_push_goes_once_and_again_after_it_clears(tmp_path, monkeypatch):
         {"group": "Training", "route": "Training", "start": "12:00 AM", "end": "11:59 PM"},
         {"group": "[01]", "route": "Green Line", "start": "07:28 AM", "end": "10:00 PM"}]}
 
-    app.notify_double_booked([entry], "2026-12-07")
-    app.notify_double_booked([entry], "2026-12-07")      # still double-booked: no second push
-    app.notify_double_booked([], "2026-12-07")           # cleared
-    app.notify_double_booked([entry], "2026-12-07")      # back again: pushed again
+    other_blocks = {**entry, "blocks": entry["blocks"] + [{"group": "[02]", "route": "Green Line"}]}
+    app.notify_double_booked([entry], "2026-12-07", now=1000)
+    app.notify_double_booked([entry], "2026-12-07", now=1030)         # still double-booked: no second push
+    app.notify_double_booked([other_blocks], "2026-12-07", now=1060)  # same bus, its block list changed: no push
+    app.notify_double_booked([], "2026-12-07", now=1090)              # clear for a moment
+    app.notify_double_booked([entry], "2026-12-07", now=1120)         # back within DOUBLE_BOOKED_REARM_S: no push
+    app.notify_double_booked([], "2026-12-07", now=1150)
+    app.notify_double_booked([entry], "2026-12-07", now=1150 + app.DOUBLE_BOOKED_REARM_S + 30)  # clear long enough: pushed
     import asyncio
     for coro in created:
         asyncio.run(coro)
@@ -101,3 +105,30 @@ def test_push_is_off_unless_switched_on(tmp_path, monkeypatch):
     app.notify_double_booked([{"vehicle_id": "24", "bus": "14232", "blocks": [{"group": "[01]"}, {"group": "[02]"}]}],
                              "2026-12-08")
     assert created == []
+
+
+def test_block_assignment_log_records_changes_and_outages(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "BLOCK_ASSIGNMENT_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(app, "_block_assignment_last", None)
+    t0 = 1_796_850_000  # 2026-12-09 afternoon ET
+    day = app.datetime.fromtimestamp(t0, app.ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    both = [_group("[13]", ("SLV_13", "Silver Line", [_trip(16, "17232", 6, 20)])),
+            _group("[14]", ("SLV_14", "Silver Line", [_trip(16, "17232", 6, 20)])),
+            _group("[14] Detour", ("SLV_14D", "Silver Line", [_trip(30, "20132", 6, 20)]))]
+    off = [both[0], _group("[14]", ("SLV_14", "Silver Line", [])), both[2]]
+    app.log_block_assignment_changes(both, now=t0)            # first poll of the day: snapshot
+    app.log_block_assignment_changes(both, now=t0 + 10)       # nothing changed: nothing written
+    app.log_block_assignment_changes(off, now=t0 + 20)        # dispatch takes 172 off [14]
+    app.log_block_assignment_changes([], now=t0 + 30)         # failed fetch: ignored
+    app.log_block_assignment_changes(off[:1], now=t0 + 40)    # short answer: ignored
+    app.note_transloc_poll(RuntimeError("503"), now=t0 + 50)
+    app.note_transloc_poll(None, now=t0 + 60)
+    app._block_assignment_last = None                         # a deploy: state comes back from disk
+    app.log_block_assignment_changes(both, now=t0 + 70)       # back on [14]
+    events = app.read_block_assignment_changes(day)
+    assert [e["event"] for e in events] == ["snapshot", "unassigned", "transloc_down", "transloc_up", "assigned"]
+    assert events[0]["groups"]["[14]"] == ["17232"]
+    assert (events[1]["group"], events[1]["bus"]) == ("[14]", "17232")
+    assert (events[4]["group"], events[4]["bus"]) == ("[14]", "17232")
+    only_172 = app.read_block_assignment_changes(day, bus="172")
+    assert "[14] Detour" not in only_172[0]["groups"]

@@ -2058,6 +2058,8 @@ def _local_hm(ts: float) -> str:
 def note_transloc_poll(error: Optional[BaseException], now: Optional[float] = None) -> None:
     now = time.time() if now is None else now
     if error is not None:
+        if not _transloc_outage.failures:
+            log_transloc_poll_state("transloc_down", now, error=f"{type(error).__name__}: {error}"[:200])
         if _transloc_outage.failed(now):
             reason = f"{type(error).__name__}: {error}".rstrip(": ")
             print(f"[transloc-outage] down since {_local_hm(_transloc_outage.first_failure_ts)}")
@@ -2069,6 +2071,8 @@ def note_transloc_poll(error: Optional[BaseException], now: Optional[float] = No
                 tags="warning",
             ))
         return
+    if _transloc_outage.failures:
+        log_transloc_poll_state("transloc_up", now, failed_polls=_transloc_outage.failures)
     back = _transloc_outage.succeeded()
     if back:
         start, polls = back
@@ -7004,6 +7008,10 @@ async def startup():
                             notify_double_booked(state.blocks_cache["double_booked"], today)
                         except Exception as exc:
                             print(f"[double_booked] notify error: {exc}")
+                        try:
+                            log_block_assignment_changes(block_groups)
+                        except Exception as exc:
+                            print(f"[block_assignments] log error: {exc}")
                         bus_days = state.bus_days.setdefault(today, {})
                         for grp in block_groups:
                             grp_id = str(grp.get("BlockGroupId") or "").strip()
@@ -8425,6 +8433,19 @@ async def dispatch_block_drivers(request: Request):
         raise HTTPException(status_code=502, detail=detail) from exc
 
 
+@app.get("/v1/dispatch/block-assignment-changes")
+async def block_assignment_changes(
+    request: Request,
+    date: Optional[str] = Query(None, description="Service day, YYYY-MM-DD; default today"),
+    bus: Optional[str] = Query(None, description="Only this bus (172 or 17232) or vehicle id"),
+):
+    """Every bus added to or dropped from a TransLoc block group that day, with TransLoc going down and coming back,
+    oldest first (see log_block_assignment_changes)."""
+    _require_dispatcher_access(request)
+    day = date or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    return {"date": day, "events": await asyncio.to_thread(read_block_assignment_changes, day, bus)}
+
+
 @app.get("/v1/w2w/schedule-changes")
 async def w2w_schedule_changes(
     request: Request,
@@ -9826,6 +9847,8 @@ DOUBLE_BOOKED_NOTIFIED_PATH = os.path.join(PRIMARY_DATA_DIR, "double_booked_noti
 # The phone push goes to the bus ETA report channel (user, 2026-12-08, after the false alarms were fixed).
 # DOUBLE_BOOKED_NTFY=0 turns it off. The /busdispatch box does not depend on it.
 DOUBLE_BOOKED_NTFY = os.getenv("DOUBLE_BOOKED_NTFY", "1").strip().lower() in ("1", "true", "yes", "on")
+# A bus that has been clear this long is pushed again if it comes back double-booked.
+DOUBLE_BOOKED_REARM_S = float(os.getenv("DOUBLE_BOOKED_REARM_S", "600"))
 
 
 def _double_booked_text(entry: Dict[str, Any]) -> str:
@@ -9838,33 +9861,34 @@ def _double_booked_text(entry: Dict[str, Any]) -> str:
     return " and ".join(_one(b) for b in entry.get("blocks") or [])
 
 
-def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> None:
-    """Push each new double booking once to the bus ETA report topic (ETA_NTFY_TOPIC). A conflict that clears and
-    comes back is pushed again; the sent list is kept in /data so a deploy does not resend it."""
+def notify_double_booked(double_booked: List[Dict[str, Any]], today: str, now: Optional[float] = None) -> None:
+    """Push each double-booked bus once to the bus ETA report topic (ETA_NTFY_TOPIC). Keyed by bus, not by which blocks:
+    TransLoc's block list for one stuck bus changes through the day ([14] showing and dropping out), and keying by the
+    blocks pushed bus 172 five times for one problem (2026-12-09). A bus is pushed again only after it has been clear
+    for DOUBLE_BOOKED_REARM_S. The list is kept in /data so a deploy does not resend it."""
     if not (ETA_NTFY_TOPIC or NTFY_TOPIC) or not DOUBLE_BOOKED_NTFY:
         return
+    now = time.time() if now is None else now
     try:
         with open(DOUBLE_BOOKED_NOTIFIED_PATH, encoding="utf-8") as fh:
             saved = json.load(fh)
     except (OSError, ValueError):
         saved = {}
-    sent = set(saved.get("keys") or []) if saved.get("date") == today else set()
-    current: Dict[str, Dict[str, Any]] = {}
-    for entry in double_booked or []:
-        groups = sorted({str(b.get("group") or "") for b in entry.get("blocks") or []})
-        current[f"{entry.get('vehicle_id')}|{'|'.join(groups)}"] = entry
-    new = [k for k in current if k not in sent]
-    keep = sorted(k for k in sent if k in current) + sorted(new)
-    if new or set(keep) != sent or saved.get("date") != today:
-        try:
-            tmp = DOUBLE_BOOKED_NOTIFIED_PATH + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump({"date": today, "keys": keep}, fh)
-            os.replace(tmp, DOUBLE_BOOKED_NOTIFIED_PATH)
-        except OSError as exc:
-            print(f"[double_booked] could not save sent list: {exc}")
-    for key in new:
-        entry = current[key]
+    seen = saved.get("seen") if saved.get("date") == today and isinstance(saved.get("seen"), dict) else {}
+    seen = {k: float(v) for k, v in seen.items() if isinstance(v, (int, float)) and now - float(v) < DOUBLE_BOOKED_REARM_S}
+    current = {str(e.get("vehicle_id")): e for e in double_booked or [] if e.get("vehicle_id")}
+    new = [vid for vid in current if vid not in seen]
+    for vid in current:
+        seen[vid] = now
+    try:
+        tmp = DOUBLE_BOOKED_NOTIFIED_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"date": today, "seen": seen}, fh)
+        os.replace(tmp, DOUBLE_BOOKED_NOTIFIED_PATH)
+    except OSError as exc:
+        print(f"[double_booked] could not save sent list: {exc}")
+    for vid in new:
+        entry = current[vid]
         bus = str(entry.get("bus") or entry.get("vehicle_id"))[:3]
         print(f"[double_booked] bus {bus}: {_double_booked_text(entry)}")
         asyncio.create_task(send_ntfy(
@@ -9874,6 +9898,126 @@ def notify_double_booked(double_booked: List[Dict[str, Any]], today: str) -> Non
             tags="warning",
             topic=ETA_NTFY_TOPIC,
         ))
+
+
+# ---------------------------------------------------------------------------
+# Block assignment change log. TransLoc gives no history of who put which bus on which block, so every block poll is
+# compared with the last one and each bus added to or dropped from a block is appended to
+# /data/block_assignments/YYYY-MM-DD.jsonl, next to the TransLoc poll failing and answering again. Made to see
+# what puts a bus back on a block after dispatch takes it off (bus 172 on [14], 2026-12-09).
+BLOCK_ASSIGNMENT_LOG_DIR = os.path.join(PRIMARY_DATA_DIR, "block_assignments")
+BLOCK_ASSIGNMENT_KEEP_DAYS = int(os.getenv("BLOCK_ASSIGNMENT_KEEP_DAYS", "90"))
+_block_assignment_last: Optional[Dict[str, Any]] = None  # {"date": ..., "groups": {group: {vehicle_id: bus}}}
+
+
+def _block_assignment_map(block_groups: List[Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
+    """{block group name: {vehicle id: bus number}} for every group, placeholders (Charter, Training) included."""
+    out: Dict[str, Dict[str, str]] = {}
+    for group in block_groups or []:
+        gid = str(group.get("BlockGroupId") or "").strip()
+        if not gid:
+            continue
+        buses = out.setdefault(gid, {})
+        for block in group.get("Blocks") or []:
+            for trip in (block.get("Trips") or []) + [block]:
+                vid = trip.get("VehicleID") or trip.get("VehicleId")
+                if vid:
+                    buses.setdefault(str(vid), normalize_bus_name(trip.get("VehicleName")) or buses.get(str(vid)) or str(vid))
+    return out
+
+
+def _append_block_assignment_events(day: str, records: List[Dict[str, Any]]) -> None:
+    if not records:
+        return
+    try:
+        os.makedirs(BLOCK_ASSIGNMENT_LOG_DIR, exist_ok=True)
+        with open(os.path.join(BLOCK_ASSIGNMENT_LOG_DIR, f"{day}.jsonl"), "a", encoding="utf-8") as fh:
+            for rec in records:
+                fh.write(json.dumps(rec) + "\n")
+    except OSError as exc:
+        print(f"[block_assignments] could not write log: {exc}")
+
+
+def _prune_block_assignment_logs(today: str) -> None:
+    try:
+        cutoff = (date.fromisoformat(today) - timedelta(days=BLOCK_ASSIGNMENT_KEEP_DAYS)).isoformat()
+        for name in os.listdir(BLOCK_ASSIGNMENT_LOG_DIR):
+            if name.endswith(".jsonl") and name[:-6] < cutoff:
+                os.remove(os.path.join(BLOCK_ASSIGNMENT_LOG_DIR, name))
+    except (OSError, ValueError):
+        pass
+
+
+def log_block_assignment_changes(block_groups: List[Dict[str, Any]], now: Optional[float] = None) -> None:
+    """Append what changed since the last poll. The last state is kept in /data, so a deploy does not hide a change.
+    A day's first poll writes a full snapshot. A poll that lost more than half the groups is skipped: a failed or short
+    TransLoc answer must not read as every bus being taken off its block."""
+    global _block_assignment_last
+    now = time.time() if now is None else now
+    local = datetime.fromtimestamp(now, ZoneInfo("America/New_York"))
+    day, hms = local.strftime("%Y-%m-%d"), local.strftime("%H:%M:%S")
+    groups = _block_assignment_map(block_groups)
+    if not groups:
+        return
+    state_path = os.path.join(BLOCK_ASSIGNMENT_LOG_DIR, "state.json")
+    if _block_assignment_last is None:
+        try:
+            with open(state_path, encoding="utf-8") as fh:
+                _block_assignment_last = json.load(fh)
+        except (OSError, ValueError):
+            _block_assignment_last = {}
+    prev = _block_assignment_last or {}
+    records: List[Dict[str, Any]] = []
+    if prev.get("date") != day or not isinstance(prev.get("groups"), dict):
+        records.append({"ts": now, "time": hms, "event": "snapshot",
+                        "groups": {g: sorted(b.values()) for g, b in sorted(groups.items())}})
+        _prune_block_assignment_logs(day)
+    else:
+        old = prev["groups"]
+        if len(groups) * 2 < len(old):
+            return
+        for gid in sorted(set(old) | set(groups)):
+            before, after = old.get(gid) or {}, groups.get(gid) or {}
+            for vid in sorted(set(after) - set(before)):
+                records.append({"ts": now, "time": hms, "event": "assigned", "group": gid, "vehicle_id": vid, "bus": after[vid]})
+            for vid in sorted(set(before) - set(after)):
+                records.append({"ts": now, "time": hms, "event": "unassigned", "group": gid, "vehicle_id": vid, "bus": before[vid]})
+    _block_assignment_last = {"date": day, "groups": groups}
+    _append_block_assignment_events(day, records)
+    if records:
+        try:
+            os.makedirs(BLOCK_ASSIGNMENT_LOG_DIR, exist_ok=True)
+            tmp = state_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(_block_assignment_last, fh)
+            os.replace(tmp, state_path)
+        except OSError as exc:
+            print(f"[block_assignments] could not save state: {exc}")
+
+
+def log_transloc_poll_state(event: str, now: Optional[float] = None, **extra: Any) -> None:
+    """transloc_down at the first failed poll, transloc_up at the first good one after, in the same daily log."""
+    now = time.time() if now is None else now
+    local = datetime.fromtimestamp(now, ZoneInfo("America/New_York"))
+    _append_block_assignment_events(local.strftime("%Y-%m-%d"),
+                                    [{"ts": now, "time": local.strftime("%H:%M:%S"), "event": event, **extra}])
+
+
+def read_block_assignment_changes(day: str, bus: Optional[str] = None) -> List[Dict[str, Any]]:
+    try:
+        with open(os.path.join(BLOCK_ASSIGNMENT_LOG_DIR, f"{day}.jsonl"), encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+    except (OSError, ValueError):
+        return []
+    if bus:
+        b = bus.strip()
+        rows = [r for r in rows if r.get("event") not in ("assigned", "unassigned")
+                or str(r.get("bus") or "").startswith(b) or str(r.get("vehicle_id")) == b]
+        rows = [r for r in rows if r.get("event") != "snapshot"] + [
+            {**r, "groups": {g: v for g, v in r["groups"].items() if any(str(x).startswith(b) for x in v)}}
+            for r in rows if r.get("event") == "snapshot"]
+        rows.sort(key=lambda r: r.get("ts") or 0)
+    return rows
 
 
 def _parse_dotnet_date(date_str: str) -> Optional[int]:
