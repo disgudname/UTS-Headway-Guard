@@ -1,0 +1,10 @@
+{
+  "_comment": "Days that run differently from what the UTS service calendar says, by date. level: the service level to use instead (full / exam / recess / summer / none), for the ETA engine's block timetables and for /gtfs.zip. start: HH:MM, no block-timetable trips before it that day (the GTFS feed drops them; the sheets may start earlier on other days). Read by app.py (_service_override) on every use, so an edit takes effect at the next deploy.",
+  "days": {
+    "2026-12-12": {
+      "level": "exam",
+      "start": "07:30",
+      "why": "Calendar says Weekend Service + 'Increased Orange and Green Frequency': Gold, Green and Orange start ~07:30 and run Friday's exam timetables (user, 2026-12-10)."
+    }
+  }
+}

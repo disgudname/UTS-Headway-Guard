@@ -68,6 +68,7 @@ This document provides comprehensive guidance for AI assistants working with the
 │   ├── uts_landmarks.json      # Landmark names for stops
 │   ├── gtfs.json               # /gtfs.zip settings: agency, which TransLoc routes make each line, name fixes
 │   ├── purple_headways.json    # Purple's planned headways for the GTFS feed (scripts/build_purple_headways.py)
+│   ├── service_overrides.json  # Days that run differently from the UTS calendar (level + late start), for the ETA engine and GTFS
 │   └── evening_route_stops.json # Stops the post-6PM routes skip
 ├── src/                        # Node.js maintenance ticketing service
 │   ├── server.js               # Express app with REST API

@@ -297,6 +297,8 @@ class Inputs:
     days: int
     version: str = ""
     known_until: Optional[date] = None               # last date the service calendar covers; the feed stops there
+    # seconds after midnight before which no block-timetable trip runs that day (config/service_overrides.json), or None
+    day_start: Optional[Callable[[date], Optional[int]]] = None
 
     @property
     def end(self) -> date:
@@ -330,6 +332,16 @@ class _Feed:
         self.used_stops: Dict[str, RouteStop] = {}
         self.used_routes: set = set()
         self.services: Dict[str, Tuple[str, Tuple[int, ...]]] = {}  # service_id -> (kind, weekdays)
+        # Late starts (Inputs.day_start) in the feed's window, as seconds: a trip leaving before one of them is filed
+        # under its own service "{kind}-before{HHMM}", which skips every day whose start is at or after that time.
+        self.cutoffs: List[int] = sorted({s for s in (self._day_start(inp.start + timedelta(days=k))
+                                                      for k in range((inp.end - inp.start).days + 1)) if s})
+
+    def _day_start(self, d: date) -> Optional[int]:
+        try:
+            return self.inp.day_start(d) if self.inp.day_start else None
+        except Exception:
+            return None
 
     # -- route choice -------------------------------------------------------
 
@@ -601,8 +613,12 @@ class _Feed:
                 last = k == len(pieces) - 1
                 piece_sched = (sched - (t - depart_s)) if last and sched else runs[k] * scale
                 n += 1
+                cutoff = next((c for c in self.cutoffs if t < c), None)
+                trip_service = (self._service(f"{kind}-before{cutoff // 3600:02d}{cutoff % 3600 // 60:02d}",
+                                              group.get("weekdays") or [])
+                                if cutoff is not None else service_id)
                 self._add_trip(
-                    route=route, i=i, j=j, depart_s=t, sched_s=piece_sched, service_id=service_id,
+                    route=route, i=i, j=j, depart_s=t, sched_s=piece_sched, service_id=trip_service,
                     trip_id=f"{label}-{service_id}-{gi}-{n:03d}", block_id=f"{label}-{service_id}",
                     headsign=headsign, timepoint_end=last and sched is not None,
                 )
@@ -644,9 +660,13 @@ class _Feed:
             if level == NONE_LEVEL:
                 continue
             special = level if level in (RECESS_LEVEL, EXAM_LEVEL) else None
-            for sid, (kind, weekdays) in sorted(self.services.items()):
+            start = self._day_start(d)
+            for sid, (kind_cut, weekdays) in sorted(self.services.items()):
                 if d.weekday() not in weekdays:
                     continue
+                kind, _, before = kind_cut.partition("-before")
+                if before and start is not None and start >= int(before[:2]) * 3600 + int(before[2:]) * 60:
+                    continue  # these trips leave before the day's late start
                 # recess / exam trips run only on their own days; "full" (lines with those timetables) only on others
                 if kind in (RECESS_LEVEL, EXAM_LEVEL) and kind != special or kind == "full" and special:
                     continue

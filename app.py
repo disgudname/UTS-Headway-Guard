@@ -7587,7 +7587,13 @@ async def startup():
             except ValueError:
                 continue
             if d <= today:
-                service_level_log.record_calendar_day(d, service_schedule.day(d))
+                override = _service_override(d)
+                if override.get("level"):  # config/service_overrides.json: the day really ran this way
+                    entry = service_schedule.day(d) or {}
+                    service_level_log.record(d, str(override["level"]), "override: " + str(
+                        (entry.get("services") or {}).get("UVA Transit") or ""), str(override.get("why") or ""), source="override")
+                else:
+                    service_level_log.record_calendar_day(d, service_schedule.day(d))
 
     try:
         _log_service_levels()
@@ -7619,6 +7625,9 @@ async def startup():
 
     def _uts_service_level(d):
         # "Recess Service" days (fall break etc.) run the Block Package's recess sheets (see uts_blocks._groups_for_day).
+        override = _service_override(d)
+        if override.get("level"):
+            return override["level"] if override["level"] in ("recess", "exam") else None
         entry = service_schedule.day(d) or {}
         level = str((entry.get("services") or {}).get("UVA Transit") or "").lower()
         if "recess" in level:
@@ -21203,8 +21212,32 @@ _gtfs_failed_at = [0.0]
 _gtfs_lock = asyncio.Lock()
 
 
+_SERVICE_OVERRIDES_PATH = Path(__file__).resolve().parent / "config" / "service_overrides.json"
+
+
+def _service_override(d: date) -> Dict[str, Any]:
+    """config/service_overrides.json's entry for d ({"level", "start"}), or {}: days that run differently from what
+    the UTS calendar says (Sat 2026-12-12: "Weekend Service" on the calendar, exam timetables from 07:30 in fact)."""
+    try:
+        days = json.loads(_SERVICE_OVERRIDES_PATH.read_text(encoding="utf-8")).get("days") or {}
+    except (OSError, ValueError):
+        return {}
+    entry = days.get(d.isoformat())
+    return entry if isinstance(entry, dict) else {}
+
+
+def _service_override_start_s(d: date) -> Optional[int]:
+    start = str(_service_override(d).get("start") or "")
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", start)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 if m else None
+
+
 def _gtfs_service_level(d: date) -> Optional[str]:
-    """The day's level for the GTFS calendar: the scraped UTS calendar first, then the permanent log's entry/default."""
+    """The day's level for the GTFS calendar: config/service_overrides.json, then the scraped UTS calendar, then the
+    permanent log's entry/default."""
+    override = _service_override(d)
+    if override.get("level"):
+        return str(override["level"])
     sched = getattr(app.state, "service_schedule", None)
     entry = (sched.day(d) if sched else None) or {}
     text = str((entry.get("services") or {}).get("UVA Transit") or "")
@@ -21263,6 +21296,7 @@ def _gtfs_build_sync() -> Dict[str, Any]:
         purple_headways=load("purple_headways.json"),
         config=config,
         service_level=_gtfs_service_level,
+        day_start=_service_override_start_s,
         start=service_day,
         days=int(config.get("days") or 60),
         version=now.strftime("%Y%m%d-%H%M"),

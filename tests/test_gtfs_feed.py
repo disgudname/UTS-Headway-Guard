@@ -268,3 +268,23 @@ def test_exam_trips_run_on_the_exam_only_route_and_regular_trips_never_do():
     shape_of = {t["service_id"].split("_")[0]: t["shape_id"] for t in tables["trips.txt"]}
     assert shape_of["exam"].startswith("gold-12-")   # exam sheet drawn on TransLoc route 12
     assert shape_of["full"].startswith("gold-10-")   # the regular sheet never is
+
+
+def test_a_late_start_day_drops_the_trips_before_it():
+    # Sat 2026-10-24 runs the exam sheet, but only from 07:30 (config/service_overrides.json).
+    blocks = {"[09]": {"route_ids": ["10"], "has_recess": True, "has_exam": True, "weekday_groups": [
+        {"weekdays": [0, 1, 2, 3, 4, 5], "service": "exam", "stops": [
+            [5 * H, "AA"], [5 * H + 600, "BB"], [8 * H, "AA"], [8 * H + 600, "BB"]]},
+    ]}}
+    sat = date(2026, 10, 24)
+    inp = _inputs(blocks, level=lambda d: "exam", days=6)
+    inp.day_start = lambda d: int(7.5 * H) if d == sat else None
+    tables, _ = g.build_feed(inp)
+    running = {}
+    for r in tables["calendar_dates.txt"]:
+        running.setdefault(r["date"], set()).add(r["service_id"])
+    early = {t["service_id"] for t in tables["trips.txt"] if t["trip_id"].endswith("-001")}
+    assert early == {"exam-before0730_MTWRFS"}
+    assert "exam-before0730_MTWRFS" in running["20261023"]       # Friday: the 05:00 trip runs
+    assert "exam-before0730_MTWRFS" not in running["20261024"]   # Saturday: it doesn't
+    assert "exam_MTWRFS" in running["20261024"]                  # the 08:00 one does
