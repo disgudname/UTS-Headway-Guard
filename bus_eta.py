@@ -567,6 +567,36 @@ def arrival_pinned_hold_fn(
 
     return fn
 
+# A bus that left its last timestop this late is matched to the visits it is actually running, not the next ones.
+# Gold Line on exam days (2026-12-09/10) cannot keep its 40-minute loop since NGPG was added: each half takes 22-25
+# min against 20, so a bus slides 5 -> 40 min behind over a day. Once it was ~25 min late, a target it would reach
+# within EARLY_MATCH_LIMIT_S of its NEXT slot was read as "early, so it waits" and got a 10-13 min hold that never
+# happened (201 [09] 2026-12-10: 13:37 at Barracks against 13:10, held for 13:50; 1 time in 19 shown too late).
+LATE_TRACK_MIN_S = 5 * 60.0     # below this the normal matching is left alone
+LATE_TRACK_MEMORY_S = 45 * 60.0  # a departure older than this says nothing (breaks, pull-ins)
+
+
+def lateness_aware_hold_fn(
+    hold_fn: Optional[ScheduledTimestopFn], nearest_fn: Callable[[str, str, Optional[str], float], Optional[float]],
+    late_s: Optional[float], departed_ts: Optional[float], now: float,
+) -> Optional[ScheduledTimestopFn]:
+    """hold_fn for a bus that left its last timestop late_s behind its block (>= LATE_TRACK_MIN_S): a timestop it
+    reaches at ref is matched to the block's visit nearest ref - late_s (where it is on its own clock), and held only
+    if that visit is still ahead of ref. Anything else goes to hold_fn unchanged."""
+    if (hold_fn is None or late_s is None or departed_ts is None or late_s < LATE_TRACK_MIN_S
+            or now - departed_ts > LATE_TRACK_MEMORY_S):
+        return hold_fn
+
+    def fn(route_id: str, s_id: str, block_id: Optional[str], ref: float) -> Optional[float]:
+        hold = hold_fn(route_id, s_id, block_id, ref)
+        if hold is None or hold <= ref:
+            return hold
+        own = nearest_fn(route_id, s_id, block_id, ref - late_s)
+        return own if own is not None else hold
+
+    return fn
+
+
 def release_dwell_fn(
     dwell_fn: Callable[[str, str, float], float], stop_id: str, release_epoch: float, now: float
 ) -> Callable[[str, str, float], float]:

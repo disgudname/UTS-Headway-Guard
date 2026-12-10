@@ -996,3 +996,21 @@ def test_just_left_bus_is_not_due_again_from_behind_the_stop():
         vehicle_lat=vehicle_lat, vehicle_lon=vehicle_lon, allow_arrived_behind=False,
     )
     assert result is not None and result.seconds > 1000.0
+
+
+def test_lateness_aware_hold_keeps_a_late_bus_on_its_own_visits():
+    # Gold [09] 2026-12-10: left Barracks 27 min late (13:37 against 13:10). Normal matching holds it at Hereford
+    # for the 14:10 visit (10 min ahead of a 14:00 arrival); on its own clock it is doing the 13:30 one: no hold.
+    import bus_eta
+    m = 60.0
+    visits = [13 * 3600 + 30 * m, 14 * 3600 + 10 * m]
+    hold_fn = lambda r, s, b, ref: 14 * 3600 + 10 * m
+    nearest_fn = lambda r, s, b, ts: min(visits, key=lambda v: abs(v - ts))
+    fn = bus_eta.lateness_aware_hold_fn(hold_fn, nearest_fn, 27 * m, 13 * 3600 + 37 * m, 13 * 3600 + 40 * m)
+    assert fn("57", "HER", "[09]", 14 * 3600) == 13 * 3600 + 30 * m   # in the past: no hold
+    # An on-time bus keeps the normal hold.
+    fn = bus_eta.lateness_aware_hold_fn(hold_fn, nearest_fn, 2 * m, 13 * 3600 + 37 * m, 13 * 3600 + 40 * m)
+    assert fn("57", "HER", "[09]", 14 * 3600) == 14 * 3600 + 10 * m
+    # So does a late bus whose departure is too old to say anything.
+    fn = bus_eta.lateness_aware_hold_fn(hold_fn, nearest_fn, 27 * m, 12 * 3600, 13 * 3600 + 40 * m)
+    assert fn("57", "HER", "[09]", 14 * 3600) == 14 * 3600 + 10 * m

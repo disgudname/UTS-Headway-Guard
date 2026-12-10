@@ -18437,6 +18437,29 @@ _BUS_ETA_STOP_ZONE_MAX_GAP_S = 90.0
 PURPLE_RELEASE_ENABLED = os.getenv("PURPLE_RELEASE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+# vehicle id -> (block id, seconds late it left its last timestop, when it left). See bus_eta.lateness_aware_hold_fn.
+_bus_eta_block_lateness: Dict[str, Tuple[str, float, float]] = {}
+
+
+def _bus_eta_note_timestop_departure(vid: str, route_id: str, block_id: Optional[str], at_stop: Optional[str]) -> None:
+    """Call BEFORE _bus_eta_stop_zone_elapsed updates the zone: if the bus has just left a timestop, record how late
+    it left it. The visit is the one nearest the departure on the bus's own clock (departure minus how late it left
+    the previous timestop), so a bus sliding further behind all day stays on the visits it is really running."""
+    prev = _bus_eta_stop_zone.get(f"{vid}|{route_id}")
+    if not prev or prev[0] == at_stop or not block_id:
+        return
+    left_stop, departed = prev[0], prev[2]
+    if uts_blocks.timestop_code_for_stop(route_id, left_stop) is None:
+        return
+    last = _bus_eta_block_lateness.get(vid)
+    carried = last[1] if last and last[0] == block_id and departed - last[2] <= bus_eta.LATE_TRACK_MEMORY_S else 0.0
+    slot = uts_blocks.nearest_visit_epoch(route_id, left_stop, block_id, departed - carried)
+    if slot is None:
+        _bus_eta_block_lateness.pop(vid, None)
+        return
+    _bus_eta_block_lateness[vid] = (block_id, departed - slot, departed)
+
+
 def _bus_eta_stop_zone_elapsed(key: str, stop_id: Optional[str], now_ts: float) -> float:
     """Record where a bus is sitting now; seconds it has been sitting there (0 if not at a stop)."""
     prev = _bus_eta_stop_zone.get(key)
@@ -18619,9 +18642,14 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
             if veh_hold_fn is not None and block_id and veh.lat is not None and veh.lon is not None:
                 # A bus sitting at a timestop is matched to its slot by when it pulled up (arrival_pinned_hold_fn).
                 at_stop = bus_eta.stop_zone_at(line, veh.lat, veh.lon)
+                _bus_eta_note_timestop_departure(str(vid), route_id, block_id, at_stop)
                 sat_s = _bus_eta_stop_zone_elapsed(f"{vid}|{route_id}", at_stop, when_ts)
                 veh_hold_fn = bus_eta.arrival_pinned_hold_fn(
                     veh_hold_fn, at_stop, when_ts - sat_s, when_ts, uts_blocks.EARLY_MATCH_LIMIT_S)
+                late = _bus_eta_block_lateness.get(str(vid))
+                if late and late[0] == block_id:
+                    veh_hold_fn = bus_eta.lateness_aware_hold_fn(
+                        veh_hold_fn, uts_blocks.nearest_visit_epoch, late[1], late[2], when_ts)
 
             def _estimate(target_stop, _line=line, _veh=veh, _ema=ema_mps, _block=block_id, _hop=veh_hop_fn, _dwell=veh_dwell_fn,
                           _hold=veh_hold_fn, _behind=True):

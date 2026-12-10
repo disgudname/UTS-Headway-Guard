@@ -52,6 +52,12 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-10 · [home] · ETA engine: a late bus stays on its own timestop visits (DEPLOYED)
+- Gold Line exam service (the right timetable, per the user) cannot be kept since NGPG was added: each Barracks/Hereford half takes 22-25 min against 20, so a bus slides 5 -> 40 min behind over a day. Ops hope for a retime (its predecessor ran a 50-min loop with more buses).
+- Once ~25 min late, `uts_blocks.scheduled_hold_epoch` read a target within 10 min of the NEXT visit as early and held it 10-15 min: 1 time in 19 shown too late in the 12:30 run (12-09: 19%). TransLoc has no holds, so it was right.
+- Fix: `app._bus_eta_note_timestop_departure` records how late each bus left its last timestop, chained (the visit nearest departure minus the previous lateness, `uts_blocks.nearest_visit_epoch`). `bus_eta.lateness_aware_hold_fn` then matches a bus >= 5 min late (`LATE_TRACK_MIN_S`, departure within `LATE_TRACK_MEMORY_S` 45 min) to the visit nearest ref - lateness, and holds only if that is still ahead. On-time buses are untouched.
+- Checked against 12-10's real departures of 201 [09] and 14132 [11]: the chain tracks 6 -> 41 and 15 -> 41 min late, and every old-matcher jump (13:50, 14:10, 13:10, 14:30) becomes no hold. Cheap-side risk: if dispatch short-turns a late bus back on time, holds are skipped for up to 45 min (ETAs early, not late).
+
 ### 2026-12-10 · [home] · PLAN: move prod DFW -> IAD on Christmas Day 2026-12-25 (NOT DONE YET)
 Fly closes Dallas; anything left there is moved by Fly from 2027-02-01 at a time of their choosing. Christmas: no service 12-25..12-27, Health Commuter resumes 12-28. Ashburn is ~100 mi from Charlottesville vs ~1,200 for Dallas.
 Ingress IPs are global (66.241.124.114 shared v4, dedicated v6), so DNS and utsopsdashboard.com need no change. Only the OUTGOING IP changes.

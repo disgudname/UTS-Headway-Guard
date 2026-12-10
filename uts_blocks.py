@@ -288,6 +288,31 @@ def scheduled_hold_epoch(
     return next_epoch       # the block's day has not started (pull-out), or it is plausibly early: it waits
 
 
+def nearest_visit_epoch(route_id: str, stop_id: str, block_id: Optional[str], ts: float) -> Optional[float]:
+    """The block's scheduled visit to the timestop at (route_id, stop_id) closest to ts, either side, within
+    MATCH_TOLERANCE_S; None if there is none. Unlike scheduled_hold_epoch this has no early/late preference: the
+    caller has already moved ts onto the block's own clock (see bus_eta.lateness_aware_hold_fn)."""
+    if not block_id:
+        return None
+    codes = timestop_codes_for_stop(route_id, stop_id)
+    block = _block(block_id) if codes else None
+    if not block:
+        return None
+    local_dt = datetime.fromtimestamp(ts, tz=NY_TZ)
+    best: Optional[float] = None
+    for day_offset in (0, -1):
+        d = (local_dt + timedelta(days=day_offset)).date()
+        at = day_clock(d)
+        for group in _groups_for_day(block, d):
+            for time_s, entry_code in group.get("stops", []):
+                if entry_code not in codes:
+                    continue
+                epoch = at(time_s)
+                if abs(epoch - ts) <= MATCH_TOLERANCE_S and (best is None or abs(epoch - ts) < abs(best - ts)):
+                    best = epoch
+    return best
+
+
 def next_scheduled_arrival_epoch(route_id: str, stop_id: str, after_ts: float) -> Optional[float]:
     """Earliest scheduled epoch any block is due at (route_id, stop_id) at or
     after after_ts, regardless of which block -- the UTS analogue of
