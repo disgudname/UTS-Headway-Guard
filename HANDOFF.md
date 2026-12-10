@@ -52,6 +52,12 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-10 · [home] · GTFS publishes the exam timetables (DEPLOYED)
+- `gtfs_feed.py`: exam sheets are their own `exam_*` services, on Exam Service days only; `full_*` (lines with recess/exam sheets) now skips exam days too, same rule as `uts_blocks._groups_for_day`. Lines without one (Silver, Night Pilot) keep `daily_*`.
+- `config/gtfs.json` green `exam_transloc_ids: ["66"]`: Green's exam-week TransLoc route. Exam trips use it where it serves the leg, regular trips never do. Gold's exam service is on 57 and Orange's on 53, already listed. Live check: 283 exam trips (Gold 57, Green 66, Orange 53, Loops after 18:00), no warnings.
+- Not modelled: calendar notes (Sat 12-12 "Increased Orange and Green Frequency" publishes the regular weekend trips; Fri 12-18 "Service Ends at 8:00PM" still publishes trips after 20:00). /gtfs docs page updated.
+- Also 2026-12-10: Silver [13] Detour swaps 172 <-> 142 in one second ~25 times a day, many near :00/:30, no outages: looks like TransLoc auto-assigning by trip start, not dispatch (block log). User to check TransLoc settings.
+
 ### 2026-12-10 · [home] · ETA engine: a late bus stays on its own timestop visits (DEPLOYED)
 - Gold Line exam service (the right timetable, per the user) cannot be kept since NGPG was added: each Barracks/Hereford half takes 22-25 min against 20, so a bus slides 5 -> 40 min behind over a day. Ops hope for a retime (its predecessor ran a 50-min loop with more buses).
 - Once ~25 min late, `uts_blocks.scheduled_hold_epoch` read a target within 10 min of the NEXT visit as early and held it 10-15 min: 1 time in 19 shown too late in the 12:30 run (12-09: 19%). TransLoc has no holds, so it was right.
