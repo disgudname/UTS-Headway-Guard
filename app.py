@@ -9680,7 +9680,84 @@ def _build_transloc_stops(
         for stop in route.get("Stops", []) or []:
             _ingest(stop, fallback_route_id=rid)
 
-    return list(merged.values())
+    out = list(merged.values())
+    _borrow_approach_sets(out, approach_sets_config)
+    return out
+
+
+# A stop within this distance of a configured stop is the same physical stop (checked 2026-12-10: Exam Service's new
+# route stops sit at exactly the old coordinates, 0 m, even where TransLoc also gave them a new AddressID).
+APPROACH_BORROW_RADIUS_M = 8.0
+
+
+def _borrow_approach_sets(
+    stops: Iterable[Dict[str, Any]],
+    approach_sets_config: Optional[Mapping[str, List[Dict[str, Any]]]] = None,
+) -> None:
+    """Give a stop with no bubbles of its own the bubbles of the same physical stop under its other stop IDs.
+
+    Bubbles are stored per RouteStopID, and TransLoc gives every route variant new RouteStopIDs for the same stops
+    (Exam Service's Green Line 66 and Silver Line 81, 2026-12-09: 35 stops with no bubbles, so the headway tracker
+    logged no arrivals there; Purple's Jefferson Park Ave @ Brandon Ave had none either). Donors: configured stop IDs
+    with the same AddressID, or, when there are none (TransLoc sometimes makes a new AddressID too, "Garrett Hall (2)"),
+    within APPROACH_BORROW_RADIUS_M. Each donor's sets are added under their own names, renamed only when the name is
+    taken; identical bubble sets are added once. Marked with ApproachSetsBorrowedFrom; nothing is saved."""
+    if not approach_sets_config:
+        return
+    stops = list(stops)
+    addresses = trip_planner_history._known_stop_addresses()
+    coords = trip_planner_history._known_stop_coords()
+    donor_addr: Dict[str, Set[str]] = {}
+    donor_pos: Dict[str, Tuple[float, float]] = {}
+    for key, addr in addresses.items():
+        sid = key.rsplit("|", 1)[-1]
+        if sid in approach_sets_config:
+            donor_addr.setdefault(str(addr), set()).add(sid)
+    for sid in approach_sets_config:
+        if sid in coords:
+            donor_pos[sid] = coords[sid]
+    for stop in stops:
+        sid = str(stop.get("StopID") or stop.get("StopId") or "")
+        addr = stop.get("AddressID") or stop.get("AddressId")
+        try:
+            lat, lon = float(stop.get("Latitude")), float(stop.get("Longitude"))
+        except (TypeError, ValueError):
+            lat = lon = None
+        if sid and sid in approach_sets_config:
+            if lat is not None:
+                donor_pos.setdefault(sid, (lat, lon))
+            if addr is not None:
+                donor_addr.setdefault(str(addr), set()).add(sid)
+    for stop in stops:
+        sid = str(stop.get("StopID") or stop.get("StopId") or "")
+        if not sid or stop.get("ApproachSets") or approach_sets_config.get(sid):
+            continue
+        addr = stop.get("AddressID") or stop.get("AddressId")
+        donors = sorted(donor_addr.get(str(addr), set()) - {sid}) if addr is not None else []
+        if not donors:
+            try:
+                lat, lon = float(stop.get("Latitude")), float(stop.get("Longitude"))
+            except (TypeError, ValueError):
+                continue
+            donors = sorted(
+                d for d, (dlat, dlon) in donor_pos.items()
+                if d != sid and haversine((lat, lon), (dlat, dlon)) <= APPROACH_BORROW_RADIUS_M
+            )
+        sets: List[Dict[str, Any]] = []
+        seen_bubbles: List[Any] = []
+        for donor in donors:
+            for s in approach_sets_config.get(donor) or []:
+                bubbles = s.get("bubbles") if isinstance(s, dict) else None
+                if not bubbles or bubbles in seen_bubbles:
+                    continue
+                seen_bubbles.append(bubbles)
+                name = str(s.get("name") or "Approach")
+                if any(x["name"] == name for x in sets):
+                    name = f"{name} ({donor})"
+                sets.append({**s, "name": name})
+        if sets:
+            stop["ApproachSets"] = sets
+            stop["ApproachSetsBorrowedFrom"] = donors
 
 
 def _apply_stop_approach_to_stops(
@@ -9697,6 +9774,7 @@ def _apply_stop_approach_to_stops(
         sets = approach_sets_config.get(str(stop_id))
         if sets:
             stop["ApproachSets"] = sets
+    _borrow_approach_sets(stops, approach_sets_config)
 
 
 def _serialize_stop_approach_config(
