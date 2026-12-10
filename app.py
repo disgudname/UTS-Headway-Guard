@@ -9688,6 +9688,10 @@ def _build_transloc_stops(
 # A stop within this distance of a configured stop is the same physical stop (checked 2026-12-10: Exam Service's new
 # route stops sit at exactly the old coordinates, 0 m, even where TransLoc also gave them a new AddressID).
 APPROACH_BORROW_RADIUS_M = 8.0
+# Stops that are meant to have no bubbles for a route, so none are borrowed: AddressID -> route name. With no
+# bubbles the headway tracker logs no arrival there. Jefferson Park Ave @ Brandon Ave is drop-off only for Purple Line
+# (user, 2026-12-10); Silver Line and the others still stop there and keep theirs.
+APPROACH_NO_BORROW: Dict[str, Tuple[str, ...]] = {"54": ("Purple Line",)}
 
 
 def _borrow_approach_sets(
@@ -9728,11 +9732,17 @@ def _borrow_approach_sets(
                 donor_pos.setdefault(sid, (lat, lon))
             if addr is not None:
                 donor_addr.setdefault(str(addr), set()).add(sid)
+    route_names = {str(k): str(getattr(v, "name", "") or "") for k, v in (state.routes or {}).items()}
     for stop in stops:
         sid = str(stop.get("StopID") or stop.get("StopId") or "")
         if not sid or stop.get("ApproachSets") or approach_sets_config.get(sid):
             continue
         addr = stop.get("AddressID") or stop.get("AddressId")
+        keep_bare = APPROACH_NO_BORROW.get(str(addr))
+        if keep_bare:
+            names = [route_names.get(str(r), "") for r in stop.get("RouteIds") or []]
+            if names and all(str(n).startswith(keep_bare) for n in names):
+                continue
         donors = sorted(donor_addr.get(str(addr), set()) - {sid}) if addr is not None else []
         if not donors:
             try:

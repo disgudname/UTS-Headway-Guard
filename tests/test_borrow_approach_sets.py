@@ -37,3 +37,18 @@ def test_two_donors_keep_both_directions_once(monkeypatch):
     app._apply_stop_approach_to_stops(stops, cfg)
     names = [s["name"] for s in stops[0]["ApproachSets"]]
     assert names == ["Approach 1", "Approach 1 (2)"]   # donor 3 is identical to donor 1: added once
+
+
+def test_purple_line_keeps_no_bubbles_at_brandon_ave(monkeypatch):
+    class R:
+        def __init__(self, name):
+            self.name = name
+    monkeypatch.setattr(trip_planner_history, "_stop_addresses", {"58|725": "54"})
+    monkeypatch.setattr(trip_planner_history, "_stop_coords", {})
+    monkeypatch.setattr(app.state, "routes", {72: R("Purple Line"), 81: R("Silver Line")})
+    cfg = {"725": [_set("Approach 1", 38.03)]}
+    purple = {**_stop(972, 54, 38.032, -78.503), "RouteIds": ["72"]}
+    silver = {**_stop(1083, 54, 38.032, -78.503), "RouteIds": ["81"]}
+    app._apply_stop_approach_to_stops([purple, silver], cfg)
+    assert "ApproachSets" not in purple            # drop-off only for Purple Line
+    assert silver["ApproachSetsBorrowedFrom"] == ["725"]
