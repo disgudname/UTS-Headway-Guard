@@ -9681,7 +9681,7 @@ def _build_transloc_stops(
             _ingest(stop, fallback_route_id=rid)
 
     out = list(merged.values())
-    _borrow_approach_sets(out, approach_sets_config)
+    _borrow_approach_sets(out, approach_sets_config, routes)
     return out
 
 
@@ -9697,6 +9697,7 @@ APPROACH_NO_BORROW: Dict[str, Tuple[str, ...]] = {"54": ("Purple Line",)}
 def _borrow_approach_sets(
     stops: Iterable[Dict[str, Any]],
     approach_sets_config: Optional[Mapping[str, List[Dict[str, Any]]]] = None,
+    routes: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> None:
     """Give a stop with no bubbles of its own the bubbles of the same physical stop under its other stop IDs.
 
@@ -9732,7 +9733,11 @@ def _borrow_approach_sets(
                 donor_pos.setdefault(sid, (lat, lon))
             if addr is not None:
                 donor_addr.setdefault(str(addr), set()).add(sid)
+    # Every route TransLoc lists, not only state.routes (that holds routes with a bus on them right now).
     route_names = {str(k): str(getattr(v, "name", "") or "") for k, v in (state.routes or {}).items()}
+    for r in list(routes or []) + list(getattr(state, "routes_raw", None) or []):
+        if isinstance(r, dict) and r.get("RouteID") is not None:
+            route_names[str(r["RouteID"])] = str(r.get("Description") or r.get("LongName") or r.get("Name") or "")
     for stop in stops:
         sid = str(stop.get("StopID") or stop.get("StopId") or "")
         if not sid or stop.get("ApproachSets") or approach_sets_config.get(sid):
