@@ -88,8 +88,8 @@
     <li><strong>Purple Line</strong> runs on headway-based dispatching (anti-bunching), not a timetable, so it is published as
       <code>frequencies.txt</code> with <code>exact_times=0</code>, in bands derived from the planned service levels
       (roughly every 3&ndash;10 minutes depending on time of day, Monday&ndash;Friday).</li>
-    <li><strong>Service days</strong> come from the UTS service calendar. Recess days run the recess timetables for the lines that
-      have one; "No Service" days have no trips; "Health Commuter" days run the Purple Line only. The feed ends on the
+    <li><strong>Service days</strong> come from the UTS service calendar. Recess and exam days run the recess and exam timetables for the lines that
+      have them; "No Service" days have no trips; "Health Commuter" days run the Purple Line only. The feed ends on the
       last day the published calendar covers (<code>feed_end_date</code>) rather than assuming regular service beyond it.</li>
   </ul>
 
@@ -103,9 +103,9 @@
     <tr><td><code>trip_id</code></td><td><code>{block}-{service_id}-{n}-{seq}</code>, e.g. <code>09-full_MTWRF-0-012</code>;
       Purple Line <code>purple-{band}</code></td><td>Regenerated when a block package changes; not stable across schedule changes.</td></tr>
     <tr><td><code>block_id</code></td><td><code>{block}-{service_id}</code>, e.g. <code>09-full_MTWRF</code></td><td>Matches the operator's block numbers.</td></tr>
-    <tr><td><code>service_id</code></td><td><code>{kind}_{days}</code>, e.g. <code>full_MTWRF</code>, <code>recess_MT</code>,
-      <code>daily_RFS</code>, <code>purple_MTWRF</code></td><td>Days: M T W R F S U. <code>full</code> runs on non-recess days,
-      <code>recess</code> on recess days, <code>daily</code> (lines with no recess timetable) on every service day.</td></tr>
+    <tr><td><code>service_id</code></td><td><code>{kind}_{days}</code>, e.g. <code>full_MTWRF</code>, <code>recess_MT</code>, <code>exam_MTWRFS</code>,
+      <code>daily_RFS</code>, <code>purple_MTWRF</code></td><td>Days: M T W R F S U. <code>full</code> runs on days that are neither recess nor exam days,
+      <code>recess</code> on recess days, <code>exam</code> on exam days, <code>daily</code> (lines with no recess or exam timetable) on every service day.</td></tr>
     <tr><td><code>trip_headsign</code> / <code>stop_headsign</code></td><td>The next major area the bus is heading to,
       e.g. <code>Central Grounds</code>, <code>Hereford</code>, <code>UVA Hospital</code></td><td>Most routes are loops, so
       the headsign changes during a trip: <code>stop_headsign</code> gives the area ahead from each stop, and
@@ -189,7 +189,7 @@
   <ul>
     <li>Times at intermediate stops are interpolated from planned run times. Only timestops are published times.</li>
     <li>The Purple Line's headways are planned service levels. Actual spacing is managed live.</li>
-    <li>Exam and summer service use the regular timetables. Recess has its own timetables for the lines that have one.</li>
+    <li>Summer service uses the regular timetables. Recess and exam service have their own timetables for the lines that have them.</li>
     <li>Stops, stop locations and route shapes come from the AVL vendor. When a stop moves there, it moves here too.</li>
     <li>The feed horizon is only as far ahead as the published service calendar.</li>
   </ul>

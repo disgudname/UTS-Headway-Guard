@@ -19,8 +19,8 @@ Where each part comes from:
   * Purple: no timetable (anti-bunching), so frequencies.txt with exact_times=0 in the bands of
     config/purple_headways.json (scripts/build_purple_headways.py).
   * days: calendar_dates.txt only, one row per service and date, from the service level of each day
-    (service_levels.py names; "none" runs nothing, "recess" runs the recess sheets for routes that have them, every
-    other day the regular sheets -- the same rule as uts_blocks._groups_for_day; "health" runs Purple only). The
+    (service_levels.py names; "none" runs nothing, "recess" / "exam" run the recess / exam sheets for routes that have
+    them, every other day the regular sheets -- the same rule as uts_blocks._groups_for_day; "health" runs Purple only). The
     feed ends on the last day the calendar knows (Inputs.known_until), so it never guesses at a break.
 
 build_feed() is pure (no I/O, no clock): app.py hands it the inputs and caches the zip.
@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 NONE_LEVEL = "none"
 RECESS_LEVEL = "recess"
+EXAM_LEVEL = "exam"
 # "Health Commuter" on the UTS calendar (e.g. Wed 2026-11-25, the day before Thanksgiving): only Purple, the health
 # system commuter line, runs.
 HEALTH_LEVEL = "health"
@@ -309,9 +310,16 @@ class _Feed:
         self.warnings: List[str] = []
         self.routes = parse_routes(inp.routes_raw)
         self.route_of: Dict[str, str] = {}  # transloc id -> gtfs route id
+        # config "exam_transloc_ids": a line's TransLoc routes that run only in exam week (Green Line 66, 2026-12).
+        # Exam-sheet trips use them where they serve the leg; every other trip never does.
+        self.exam_routes: set = set()
+        self._exam_group = False  # set while add_block_group builds an exam sheet's trips
         for r in inp.config.get("routes", []):
             for tid in r.get("transloc_ids", []):
                 self.route_of[str(tid)] = r["route_id"]
+            for tid in r.get("exam_transloc_ids", []):
+                self.route_of[str(tid)] = r["route_id"]
+                self.exam_routes.add(str(tid))
         self.evening = {str(v.get("to")) for v in (inp.evening_pairs or {}).values() if v.get("to")}
         self.trips: List[Dict[str, Any]] = []
         self.trip_index: Dict[str, "IndexedTrip"] = {}
@@ -334,12 +342,23 @@ class _Feed:
             return str(override)
         return (self.inp.timestops.get(code) or {}).get(route_id) or (self.inp.landmarks.get(code) or {}).get(route_id)
 
-    def _route_for(self, block: Dict[str, Any], a: str, b: str, evening: Optional[bool]) -> Optional[str]:
+    def _family(self, block: Dict[str, Any]) -> List[str]:
+        """The block's TransLoc routes the feed may draw this sheet's trips on (see exam_routes)."""
         family = [str(r) for r in block.get("route_ids") or []]
+        if not self._exam_group:
+            return [r for r in family if r not in self.exam_routes]
+        exam = [r for r in family if r in self.exam_routes and r in self.routes]
+        return exam + [r for r in family if r not in self.exam_routes]
+
+    def _route_for(self, block: Dict[str, Any], a: str, b: str, evening: Optional[bool]) -> Optional[str]:
+        family = self._family(block)
         cands = [
             r for r in family
             if r in self.routes and r in self.route_of and self._stop_for(r, a) and self._stop_for(r, b)
         ]
+        exam = [r for r in cands if r in self.exam_routes]
+        if exam:
+            cands = exam
         if len(cands) > 1 and evening is not None:
             narrowed = [r for r in cands if (r in self.evening) == evening]
             cands = narrowed or cands
@@ -358,7 +377,7 @@ class _Feed:
         post-6PM Green Loop never passes Hereford. The bus drives the route that has `a` until the first stop it shares
         with a route that has `b`, then that route on to `b`. Returns the two pieces [(route, i, j)], the shortest such
         drive, or None."""
-        family = [str(r) for r in block.get("route_ids") or [] if str(r) in self.routes and str(r) in self.route_of]
+        family = [r for r in self._family(block) if r in self.routes and r in self.route_of]
         best = None
         for r1 in family:
             sa = self._stop_for(r1, a)
@@ -523,7 +542,12 @@ class _Feed:
         return (self.inp.config.get("stop_names") or {}).get(stop.stop_id) or _NAME_COUNTER_RE.sub("", stop.name)
 
     def add_block_group(self, block_id: str, block: Dict[str, Any], gi: int, group: Dict[str, Any]) -> None:
-        kind = "recess" if group.get("service") == "recess" else ("full" if block.get("has_recess") else "daily")
+        special = group.get("service")
+        if special in (RECESS_LEVEL, EXAM_LEVEL):
+            kind = special
+        else:
+            kind = "full" if block.get("has_recess") or block.get("has_exam") else "daily"
+        self._exam_group = kind == EXAM_LEVEL
         service_id = self._service(kind, group.get("weekdays") or [])
         label = block_id.strip("[]")
         entries: List[Tuple[int, str]] = []
@@ -619,11 +643,12 @@ class _Feed:
                 level = None
             if level == NONE_LEVEL:
                 continue
-            recess = level == RECESS_LEVEL
+            special = level if level in (RECESS_LEVEL, EXAM_LEVEL) else None
             for sid, (kind, weekdays) in sorted(self.services.items()):
                 if d.weekday() not in weekdays:
                     continue
-                if kind == "recess" and not recess or kind == "full" and recess:
+                # recess / exam trips run only on their own days; "full" (lines with those timetables) only on others
+                if kind in (RECESS_LEVEL, EXAM_LEVEL) and kind != special or kind == "full" and special:
                     continue
                 if level == HEALTH_LEVEL and kind != "purple":
                     continue
@@ -729,8 +754,6 @@ def build_feed_with_index(inp: Inputs) -> Tuple[Dict[str, List[Dict[str, Any]]],
     for block_id in sorted(inp.blocks):
         block = inp.blocks[block_id]
         for gi, group in enumerate(block.get("weekday_groups") or []):
-            if group.get("service") == "exam":
-                continue  # exam sheets are not in the published feed yet: those days keep the regular trips
             feed.add_block_group(block_id, block, gi, group)
     feed.add_purple()
     tables = feed.tables()

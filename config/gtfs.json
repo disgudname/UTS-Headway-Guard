@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for the GTFS feed gtfs_feed.py builds (/gtfs.zip). routes: one GTFS route per line riders know, made of the TransLoc RouteIDs that run it (Gold's daytime and post-6PM patterns are one line). Routes not listed (Charter, Training, test routes, game-day lot shuttles) are left out. purple: which TransLoc pattern Purple runs in each part of the day (local seconds after midnight); its headways are config/purple_headways.json. stop_names: fixes for TransLoc stop names, by physical stop id (AddressID). headsigns: what a trip heading to a timestop says.",
+  "_comment": "Settings for the GTFS feed gtfs_feed.py builds (/gtfs.zip). routes: one GTFS route per line riders know, made of the TransLoc RouteIDs that run it (Gold's daytime and post-6PM patterns are one line). Routes not listed (Charter, Training, test routes, game-day lot shuttles) are left out. purple: which TransLoc pattern Purple runs in each part of the day (local seconds after midnight); its headways are config/purple_headways.json. stop_names: fixes for TransLoc stop names, by physical stop id (AddressID). headsigns: what a trip heading to a timestop says. exam_transloc_ids: a line's TransLoc routes that run only in exam week; the exam sheets' trips use them where they serve the leg, other days never do.",
   "agency": {
     "agency_id": "UTS",
     "agency_name": "UVA Transit",
@@ -39,7 +39,7 @@
   },
   "routes": [
     {"route_id": "gold", "name": "Gold Line", "transloc_ids": ["67", "57"]},
-    {"route_id": "green", "name": "Green Line", "transloc_ids": ["68"]},
+    {"route_id": "green", "name": "Green Line", "transloc_ids": ["68"], "exam_transloc_ids": ["66"]},
     {"route_id": "green-loop", "name": "Green Loop", "transloc_ids": ["54"]},
     {"route_id": "orange", "name": "Orange Line", "transloc_ids": ["53"]},
     {"route_id": "orange-loop", "name": "Orange Loop", "transloc_ids": ["55"]},

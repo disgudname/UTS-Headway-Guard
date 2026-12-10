@@ -57,13 +57,13 @@ LANDMARKS = {"DD": {"10": "103"}}
 H = 3600
 
 
-def _inputs(blocks, level=lambda d: "full", purple=None, days=7, known_until=None):
+def _inputs(blocks, level=lambda d: "full", purple=None, days=7, known_until=None, start=date(2026, 10, 19)):
     return g.Inputs(
         routes_raw=[_route(10, [1, 2, 3, 4]), _route(11, [1, 2, 3, 4], first_rsid=200),
                     _route(20, [1, 2, 3, 4], "Purple Line", 300)],
         blocks=blocks, timestops=TIMESTOPS, landmarks=LANDMARKS,
         evening_pairs={"10": {"to": "11"}}, purple_headways=purple or {}, config=CONFIG, service_level=level,
-        start=date(2026, 10, 19), days=days, known_until=known_until,  # a Monday
+        start=start, days=days, known_until=known_until,  # 2026-10-19 is a Monday
     )
 
 
@@ -231,3 +231,40 @@ def test_headsign_zones_give_per_stop_headsigns():
     rows = [(r["stop_id"], r["stop_headsign"]) for r in tables["stop_times.txt"]]
     # A, B in North (same as the trip: left blank); C, D in South; the final A keeps D's (the bus is arriving)
     assert rows == [("1", ""), ("2", ""), ("3", "South"), ("4", "South"), ("1", "South")]
+
+
+def test_exam_days_run_the_exam_sheets():
+    levels = {date(2026, 12, 9): "exam"}
+    blocks = {
+        "[09]": {"route_ids": ["10"], "has_recess": True, "has_exam": True, "weekday_groups": [
+            {"weekdays": [0, 1, 2, 3, 4], "stops": [[7 * H, "AA"], [7 * H + 600, "BB"]]},
+            {"weekdays": [0, 1, 2, 3, 4, 5], "service": "exam", "stops": [[8 * H, "AA"], [8 * H + 600, "BB"]]},
+        ]},
+        "[10]": {"route_ids": ["10"], "has_recess": True, "has_exam": True, "weekday_groups": [  # no exam sheet: off
+            {"weekdays": [0, 1, 2, 3, 4], "stops": [[9 * H, "AA"], [9 * H + 600, "BB"]]},
+        ]},
+        "[13]": _block([(7 * H, "AA"), (7 * H + 600, "BB")]),  # a route with no exam schedule keeps its regular trips
+    }
+    tables, _ = g.build_feed(_inputs(blocks, level=lambda d: levels.get(d, "full"), start=date(2026, 12, 8), days=2))
+    by_date = {}
+    for r in tables["calendar_dates.txt"]:
+        by_date.setdefault(r["date"], set()).add(r["service_id"])
+    assert by_date["20261208"] == {"full_MTWRF", "daily_MTWRF"}
+    assert by_date["20261209"] == {"exam_MTWRFS", "daily_MTWRF"}
+
+
+def test_exam_trips_run_on_the_exam_only_route_and_regular_trips_never_do():
+    config = {**CONFIG, "routes": [{"route_id": "gold", "name": "Gold Line", "transloc_ids": ["10", "11"],
+                                    "exam_transloc_ids": ["12"]}, CONFIG["routes"][1]]}
+    timestops = {**TIMESTOPS, "AA": {"10": "100", "12": "400"}, "BB": {"10": "102", "11": "202", "12": "402"}}
+    blocks = {"[09]": {"route_ids": ["10", "11", "12"], "has_recess": True, "has_exam": True, "weekday_groups": [
+        {"weekdays": [0, 1, 2, 3, 4], "stops": [[7 * H, "AA"], [7 * H + 600, "BB"]]},
+        {"weekdays": [0, 1, 2, 3, 4, 5], "service": "exam", "stops": [[8 * H, "AA"], [8 * H + 600, "BB"]]},
+    ]}}
+    inp = _inputs(blocks, level=lambda d: "exam" if d == date(2026, 10, 21) else "full")
+    inp.config, inp.timestops = config, timestops
+    inp.routes_raw = inp.routes_raw + [_route(12, [1, 2, 3, 4], first_rsid=400)]
+    tables, _ = g.build_feed(inp)
+    shape_of = {t["service_id"].split("_")[0]: t["shape_id"] for t in tables["trips.txt"]}
+    assert shape_of["exam"].startswith("gold-12-")   # exam sheet drawn on TransLoc route 12
+    assert shape_of["full"].startswith("gold-10-")   # the regular sheet never is
