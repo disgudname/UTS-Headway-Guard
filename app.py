@@ -15896,6 +15896,16 @@ async def incidents_page():
     return HTMLResponse(INCIDENTS_HTML)
 
 
+# Keep crawlers off the APIs and streams: Google indexed the POST-only /api/dispatcher/logout (found in our JS) and
+# reported it as a 4xx page (Search Console, 2026-12). Pages stay crawlable.
+ROBOTS_TXT = "User-agent: *\nDisallow: /api/\nDisallow: /v1/\nDisallow: /stream/\nDisallow: /gtfs-rt/\n"
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt():
+    return Response(ROBOTS_TXT, media_type="text/plain")
+
+
 @app.get("/sitemap")
 async def sitemap_page():
     return HTMLResponse(SITEMAP_HTML)
