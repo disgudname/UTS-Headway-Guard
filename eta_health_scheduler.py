@@ -48,7 +48,8 @@ CHECK_EVERY_S = 30
 # After the watch window, a run cut off while scoring is still restarted (it scores the log it has) this long.
 SCORE_GRACE_MIN = 20
 MAX_LAUNCHES = 3          # per slot per process: a check that keeps crashing must not spam the phone
-KEEP_DAYS = 30            # run logs older than this are deleted (health_results.jsonl is kept)
+KEEP_DAYS = 14            # run logs older than this are deleted (health_results.jsonl is kept); ~45 MB a day, and the
+                          # 10 GB volume is mostly the 28 days of vehicle logs. Pull older logs first if a replay needs them.
 
 REPO = Path(__file__).resolve().parent
 SCRIPT = REPO / "scripts" / "eta_health_check.py"

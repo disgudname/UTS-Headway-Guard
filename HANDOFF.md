@@ -52,6 +52,12 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-10 · [home] · Prod /data was 91% full; ETA run logs now kept 14 days (DEPLOYED)
+- The 10 GB volume is at fly.toml's auto-extend limit, so it can't grow on its own. It was 8.5 of 9.9 GB: vehicle_logs 6.7 GB (28 days, needed for replay/timelapse), eta_watch 1.3 GB (30 days of run logs), headway 470 MB (ETA history, keep).
+- The 127 eta_watch run logs older than 14 days (2026-11-10..11-26) were archived to `data-local/eta_watch/prod/old_eta.tgz` (95 MB, sha256 checked against prod) and deleted on prod: 83%, 1.7 GB free.
+- `eta_health_scheduler.KEEP_DAYS` 30 -> 14 so it stays there. Recurrence only reads health_results.jsonl, never old logs. Pull logs before they age out if a replay needs them.
+- Still to do: move DFW -> IAD before 2027-02-01 (Fly is closing Dallas); plan pending.
+
 ### 2026-12-10 · [home] · ETA health check: bounce score (DEPLOYED)
 - User asked for a "bounce" score. `bounce_stats`: for each (route, stop, bus), consecutive polls <= 45 s apart; a steady countdown drops by the elapsed time, a move of more than 60 s off that is a bounce (up = time shown went up/stalled, down = dropped faster). Next-lap jump after serving the stop is skipped; lot shuttles left out. `bounce` {ours, transloc} plus `routes.<name>.bounce_pct`. Reported on line 4 of the push, never a breach.
 - First measurement (12-10 08:30-12:30 run): ours 0.6% of 170k updates (0.2 up, 0.4 down), TransLoc 1.2%. By route: Purple Line 2.1%, Orange Line 0.9, Silver Line 0.7, Gold Line 0.3, Green Line 0.1.
