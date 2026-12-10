@@ -18444,7 +18444,8 @@ _bus_eta_block_lateness: Dict[str, Tuple[str, float, float]] = {}
 def _bus_eta_note_timestop_departure(vid: str, route_id: str, block_id: Optional[str], at_stop: Optional[str]) -> None:
     """Call BEFORE _bus_eta_stop_zone_elapsed updates the zone: if the bus has just left a timestop, record how late
     it left it. The visit is the one nearest the departure on the bus's own clock (departure minus how late it left
-    the previous timestop), so a bus sliding further behind all day stays on the visits it is really running."""
+    the previous timestop), so a bus sliding further behind all day stays on the visits it is really running; a bus
+    that sat and left just after a visit was waiting for it, so it is back on time (bus_eta.timestop_departure_lateness)."""
     prev = _bus_eta_stop_zone.get(f"{vid}|{route_id}")
     if not prev or prev[0] == at_stop or not block_id:
         return
@@ -18453,11 +18454,12 @@ def _bus_eta_note_timestop_departure(vid: str, route_id: str, block_id: Optional
         return
     last = _bus_eta_block_lateness.get(vid)
     carried = last[1] if last and last[0] == block_id and departed - last[2] <= bus_eta.LATE_TRACK_MEMORY_S else 0.0
-    slot = uts_blocks.nearest_visit_epoch(route_id, left_stop, block_id, departed - carried)
-    if slot is None:
+    late = bus_eta.timestop_departure_lateness(
+        uts_blocks.nearest_visit_epoch, route_id, left_stop, block_id, departed, departed - prev[1], carried)
+    if late is None:
         _bus_eta_block_lateness.pop(vid, None)
         return
-    _bus_eta_block_lateness[vid] = (block_id, departed - slot, departed)
+    _bus_eta_block_lateness[vid] = (block_id, late, departed)
 
 
 def _bus_eta_stop_zone_elapsed(key: str, stop_id: Optional[str], now_ts: float) -> float:

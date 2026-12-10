@@ -574,6 +574,24 @@ def arrival_pinned_hold_fn(
 # happened (201 [09] 2026-12-10: 13:37 at Barracks against 13:10, held for 13:50; 1 time in 19 shown too late).
 LATE_TRACK_MIN_S = 5 * 60.0     # below this the normal matching is left alone
 LATE_TRACK_MEMORY_S = 45 * 60.0  # a departure older than this says nothing (breaks, pull-ins)
+# A bus back on time (deadheaded or short-turned; we cannot see that happen) shows it by WAITING: it sits at a
+# timestop and leaves just after a scheduled visit. A late bus never waits for a time that has already passed.
+LATE_RESET_MIN_DWELL_S = 90.0
+LATE_RESET_LEAVE_WINDOW_S = 150.0
+
+
+def timestop_departure_lateness(
+    nearest_fn: Callable[[str, str, Optional[str], float], Optional[float]], route_id: str, stop_id: str,
+    block_id: Optional[str], departed_ts: float, dwell_s: float, carried_late_s: float,
+) -> Optional[float]:
+    """Seconds late a bus left a timestop. Normally the visit nearest departure minus how late it left the previous
+    timestop (so a bus sliding behind all day stays on the visits it really runs); but a bus that sat
+    LATE_RESET_MIN_DWELL_S and left within LATE_RESET_LEAVE_WINDOW_S after a visit was holding for it: on time."""
+    direct = nearest_fn(route_id, stop_id, block_id, departed_ts)
+    if direct is not None and dwell_s >= LATE_RESET_MIN_DWELL_S and 0.0 <= departed_ts - direct <= LATE_RESET_LEAVE_WINDOW_S:
+        return departed_ts - direct
+    slot = nearest_fn(route_id, stop_id, block_id, departed_ts - carried_late_s)
+    return None if slot is None else departed_ts - slot
 
 
 def lateness_aware_hold_fn(

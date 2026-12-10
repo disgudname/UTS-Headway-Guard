@@ -1014,3 +1014,15 @@ def test_lateness_aware_hold_keeps_a_late_bus_on_its_own_visits():
     # So does a late bus whose departure is too old to say anything.
     fn = bus_eta.lateness_aware_hold_fn(hold_fn, nearest_fn, 27 * m, 12 * 3600, 13 * 3600 + 40 * m)
     assert fn("57", "HER", "[09]", 14 * 3600) == 14 * 3600 + 10 * m
+
+
+def test_a_late_bus_that_waits_for_its_time_is_back_on_schedule():
+    # 27 min late at Barracks, then deadheads to Hereford, sits 5 min and leaves at 14:10:40 for the 14:10 visit.
+    import bus_eta
+    m = 60.0
+    visits = [13 * 3600 + 30 * m, 14 * 3600 + 10 * m]
+    nearest_fn = lambda r, s, b, ts: min(visits, key=lambda v: abs(v - ts))
+    dep = 14 * 3600 + 10 * m + 40
+    assert bus_eta.timestop_departure_lateness(nearest_fn, "57", "HER", "[09]", dep, 300, 27 * m) == 40
+    # Without the wait it is the same late bus: matched on its own clock (13:30), 41 min late.
+    assert bus_eta.timestop_departure_lateness(nearest_fn, "57", "HER", "[09]", dep, 30, 27 * m) == dep - visits[0]
