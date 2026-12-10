@@ -52,6 +52,10 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-10 · [home] · ETA health check: bounce score (DEPLOYED)
+- User asked for a "bounce" score. `bounce_stats`: for each (route, stop, bus), consecutive polls <= 45 s apart; a steady countdown drops by the elapsed time, a move of more than 60 s off that is a bounce (up = time shown went up/stalled, down = dropped faster). Next-lap jump after serving the stop is skipped; lot shuttles left out. `bounce` {ours, transloc} plus `routes.<name>.bounce_pct`. Reported on line 4 of the push, never a breach.
+- First measurement (12-10 08:30-12:30 run): ours 0.6% of 170k updates (0.2 up, 0.4 down), TransLoc 1.2%. By route: Purple Line 2.1%, Orange Line 0.9, Silver Line 0.7, Gold Line 0.3, Green Line 0.1.
+
 ### 2026-12-10 · [home] · ETA health check: Orange also left out of the flip and TransLoc-only breaches (DEPLOYED)
 - The 12:30 run said PROBLEM almost entirely from two Orange buses ([05] 17432, [07] 12532) on the Jefferson Park Ave detour (southbound JPA closed at Emmet since ~12-04) while TransLoc kept them on route 53: all 8 full-lap flips and ~500 of 791 TransLoc-only visits. Untracked detour = known limit, not fixed in the engine.
 - `analyze` now counts `full_lap_flips` / `only_transloc` without the separately scored routes (`SEPARATELY_SCORED_ROUTE_PREFIXES`, Orange) and keeps theirs in `separately_scored_counts`; `transloc_only_gaps(..., only_route=)`. Notifier prompt says so. Orange's own late-share limit still applies.
