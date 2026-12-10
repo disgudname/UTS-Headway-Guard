@@ -73,6 +73,8 @@ Other things that make line 1 PROBLEM: "full_lap_flips" above 0 (an ETA was ~20 
 or "only_transloc" above 0 (stops where TransLoc showed a time and we showed nothing) UNLESS the suspects call those
 rows PLANNED: say it as "we showed no time at N stops where TransLoc had one", with the bus numbers if the suspects
 name them.
+Those two counts leave out Orange (it is scored on its own); Orange's are in "separately_scored_counts" and never
+make line 1 PROBLEM by themselves: at most one line, "Orange: N stops with no time (detour TransLoc does not track)".
 "historical_pct" below 5 is a PROBLEM too ("our trip-time history looks empty"); otherwise never mention it.
 Purple Line staging holds change daily: judge Purple only on what the fields say about it, and never let Purple alone
 make line 1 PROBLEM.

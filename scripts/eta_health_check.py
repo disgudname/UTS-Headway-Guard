@@ -226,7 +226,7 @@ def graph_names(log):
         return {}
 
 
-def transloc_only_gaps(rows, warmup_until=None):
+def transloc_only_gaps(rows, warmup_until=None, only_route=None):
     """(persistent, warmup, single_poll, gaps): rows where TransLoc predicted a visit and we didn't, split into
     the ones that are worth a breach and the two known noise kinds (see WARMUP_POLLS). A row is `warmup` if its
     poll is at or before `warmup_until`; `single_poll` if it is a one-poll hole: we DID predict that same (route, stop,
@@ -234,7 +234,8 @@ def transloc_only_gaps(rows, warmup_until=None):
     that route yet (a bus's first poll on a new route: TransLoc's arrivals feed moves it a poll before its vehicle feed,
     which ours follows -- seen at the 2026-09-25 evening route change, Gold buses 18 and 39). `gaps` is how many
     separate (route, vehicle) stretches of consecutive polls the persistent rows make up: one bus missing for 45 s
-    is one gap however many stops it covers."""
+    is one gap however many stops it covers. With `only_route` (route id -> bool), only rows on routes it accepts are
+    counted; the poll index is still built from every row."""
     times = sorted({r["t"] for r in rows})
     idx = {t: i for i, t in enumerate(times)}
     present = {}
@@ -248,6 +249,8 @@ def transloc_only_gaps(rows, warmup_until=None):
     missing = {}
     for r in rows:
         if r["ours"] is not None or r["tl"] is None:
+            continue
+        if only_route is not None and not only_route(r["key"][0]):
             continue
         i = idx[r["t"]]
         have = present.get(r["key"], ())
@@ -298,7 +301,13 @@ def analyze(rows, names, warmup_until=None):
     if tl:
         out["tl_median_err_s"] = round(statistics.median(tl))
         out["tl_late_over_2min_pct"] = round(100.0 * sum(1 for e in tl if e > LATE_MISS_S) / len(tl), 1)
-    persistent, warmup, single, gaps = transloc_only_gaps(rows, warmup_until)
+    # Routes scored on their own (Orange: detours TransLoc does not put the buses on) are left out of the flip and
+    # TransLoc-only breaches too; their counts are kept under separately_scored (user, 2026-12-10).
+    def separate(rid):
+        return names.get(rid, rid).startswith(SEPARATELY_SCORED_ROUTE_PREFIXES)
+
+    persistent, warmup, single, gaps = transloc_only_gaps(rows, warmup_until, only_route=lambda rid: not separate(rid))
+    sep_persistent, _, _, sep_gaps = transloc_only_gaps(rows, warmup_until, only_route=separate)
     out["only_transloc"] = persistent
     if persistent:
         out["only_transloc_gaps"] = gaps
@@ -335,9 +344,14 @@ def analyze(rows, names, warmup_until=None):
         past = r.get("past_m")
         return r.get("ours_s") is not None and r["ours_s"] <= DUE_S and past is not None and 0 < past <= JUST_PASSED_M
 
-    flips = [r for r in candidates if not just_passed(r)]
+    all_flips = [r for r in candidates if not just_passed(r)]
+    flips = [r for r in all_flips if not separate(r["key"][0])]
     out["full_lap_flips"] = len(flips)
-    out["flips_just_passed"] = len(candidates) - len(flips)
+    out["flips_just_passed"] = len(candidates) - len(all_flips)
+    if sep_persistent or len(all_flips) > len(flips):
+        out["separately_scored_counts"] = {
+            "full_lap_flips": len(all_flips) - len(flips), "only_transloc": sep_persistent, "only_transloc_gaps": sep_gaps,
+        }
 
     problems = []
     if len(rows) < MIN_ROWS:

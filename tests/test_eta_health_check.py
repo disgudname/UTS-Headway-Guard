@@ -415,3 +415,19 @@ def test_orange_over_its_own_limit_is_a_breach():
     rows = _route_rows("59", 100, 1000) + _route_rows("60", 100, 5)  # Orange 20%
     _, problems = h.analyze(rows, names)
     assert any(p.startswith("Orange Line") and ">2 min late (limit 12.0%)" in p for p in problems)
+
+
+def test_orange_flips_and_transloc_only_gaps_are_kept_out_of_the_breaches():
+    # 2026-12-10: Orange buses on the Jefferson Park Ave detour while TransLoc kept them on route 53.
+    names = {"59": "Gold Line", "60": "Orange Line — Pre-6PM"}
+    orange_flip = {**_row(2500.0, 30.0, 2600.0, -800.0), "key": ("60", "681", "7")}
+    orange_gap = [{**r, "key": ("60", "690", "7")} for r in _track(10, missing={5, 6})]
+    rows = _filler() + [orange_flip] + orange_gap
+    out, problems = h.analyze(rows, names, None)
+    assert out["full_lap_flips"] == 0 and out["only_transloc"] == 0
+    assert out["separately_scored_counts"] == {"full_lap_flips": 1, "only_transloc": 2, "only_transloc_gaps": 1}
+    assert not any("full-lap" in p or "TransLoc predicted" in p for p in problems)
+    # The same on Gold Line is still a breach.
+    gold = [{**orange_flip, "key": ("59", "681", "7")}] + [{**r, "key": ("59", "690", "7")} for r in orange_gap]
+    out, problems = h.analyze(_filler() + gold, names, None)
+    assert out["full_lap_flips"] == 1 and out["only_transloc"] == 2
