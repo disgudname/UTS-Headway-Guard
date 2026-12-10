@@ -52,6 +52,17 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-10 · [home] · PLAN: move prod DFW -> IAD on Christmas Day 2026-12-25 (NOT DONE YET)
+Fly closes Dallas; anything left there is moved by Fly from 2027-02-01 at a time of their choosing. Christmas: no service 12-25..12-27, Health Commuter resumes 12-28. Ashburn is ~100 mi from Charlottesville vs ~1,200 for Dallas.
+Ingress IPs are global (66.241.124.114 shared v4, dedicated v6), so DNS and utsopsdashboard.com need no change. Only the OUTGOING IP changes.
+1. Before: `fly volumes list` (mileage_data vol_rnz0yd7p06oqg51r, dfw) and `fly volumes snapshots create vol_rnz0yd7p06oqg51r` as a fallback. Note `df -h /data` and `ls /data | wc -l`.
+2. Copy the volume: `fly volumes fork vol_rnz0yd7p06oqg51r --region iad` (flyctl has `--region` on fork). If that refuses cross-region: `fly volumes create mileage_data --region iad --size 15 --snapshot-id <id from step 1>`. Last resort: new empty iad volume + tar the dfw /data over sftp (~8 GB).
+3. Grow it to 15 GB: `fly volumes extend <new id> -s 15`, and in fly.toml set `auto_extend_size_limit = "15GB"` and `primary_region = "iad"`.
+4. Move the machine: `fly scale count 1 --region iad` with the new volume attached (or `fly machine clone 7840751c472618 --region iad --attach-volume <new id>:/data`), then destroy the dfw machine once iad is healthy. Only ONE machine may write /data at a time: stop the dfw one before the iad one starts writing, or logs fork.
+5. `fly deploy` from main with the fly.toml change. Health: `GET /v1/health`.
+6. Check within the first hour: buses on /livemap and /map (TransLoc), /busdispatch OPEN/drivers (W2W API + exports + iCal, W2W sits behind Cloudflare and may challenge a new IP), /v1/service-schedule pull (headless Chromium past Cloudflare), /vdot-cams incl. TDOT, ViriCiti SOC, Spare, TomTom tiles, CAT arrivals, ntfy push (send_ntfy test to the ETA topic only), the NGPG CAP feed renders (do NOT post a test notice), Valhalla/Nominatim over Tailscale (re-auth may be needed: see valhalla infra memory), /gtfs.zip builds, ETA health scheduler starts its next slot.
+7. Roll back: the dfw volume stays untouched until IAD has run a full day; scale back to dfw on it if anything is wrong. Delete the dfw volume + snapshot only after 12-28's service looks normal.
+
 ### 2026-12-10 · [home] · Prod /data was 91% full; ETA run logs now kept 14 days (DEPLOYED)
 - The 10 GB volume is at fly.toml's auto-extend limit, so it can't grow on its own. It was 8.5 of 9.9 GB: vehicle_logs 6.7 GB (28 days, needed for replay/timelapse), eta_watch 1.3 GB (30 days of run logs), headway 470 MB (ETA history, keep).
 - The 127 eta_watch run logs older than 14 days (2026-11-10..11-26) were archived to `data-local/eta_watch/prod/old_eta.tgz` (95 MB, sha256 checked against prod) and deleted on prod: 83%, 1.7 GB free.
