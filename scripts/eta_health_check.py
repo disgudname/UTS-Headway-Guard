@@ -761,6 +761,12 @@ def main():
     }
     try:
         summary["service_level"] = service_level()
+        if eta_suspects.uts_blocks is not None:
+            # Sheet times in the suspect notes come from the day's own schedule (exam / recess), as the engine's do.
+            # Without this they read the regular sheet: "left 500 s BEFORE its sheet time 16:20" on an exam day
+            # whose sheet said 16:10 (Gold [11], 2026-12-10).
+            level, run_day = summary["service_level"], now.date()
+            eta_suspects.uts_blocks.set_service_level_fn(lambda d: level if d == run_day else None)
         calendar = service_calendar(now)
         if calendar:
             summary["calendar"] = calendar
