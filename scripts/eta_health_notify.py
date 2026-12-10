@@ -69,6 +69,9 @@ target score (routes[...].on_target_pct) and WHO is behind it, taken from the "c
   planned: a block left the route by its own timetable (end of its service, or its evening route change) and TransLoc
     kept predicting stops the bus would no longer serve; our blank there is right. Not a problem: leave it out, or
     one short line at most. ("causes" / suspect verdict PLANNED). Never call it an odd bus.
+Line 4, whenever "bounce" is there, is the bounce score: "Bounce: our times jumped on 3% of updates (TransLoc: 9%)."
+from bounce.ours.bounce_pct and bounce.transloc.bounce_pct (one decimal if under 1). A bounce is the time shown moving
+more than a minute between two updates for the same bus at the same stop. It never changes line 1 on its own.
 Other things that make line 1 PROBLEM: "full_lap_flips" above 0 (an ETA was ~20 minutes off while TransLoc was right),
 or "only_transloc" above 0 (stops where TransLoc showed a time and we showed nothing) UNLESS the suspects call those
 rows PLANNED: say it as "we showed no time at N stops where TransLoc had one", with the bus numbers if the suspects
@@ -215,6 +218,11 @@ def fallback_summary(last):
         lines.append(f"Bus left before the time shown: 1 in {max(1, round(100 / late))}" + not_counting)
     elif late is not None:
         lines.append("No bus left before the time shown" + not_counting)
+    bounce = d.get("bounce") or {}
+    ob, tb = (bounce.get("ours") or {}).get("bounce_pct"), (bounce.get("transloc") or {}).get("bounce_pct")
+    if ob is not None:
+        fmt = lambda x: f"{x:g}" if x < 1 else f"{round(x)}"
+        lines.append(f"Bounce: our times jumped on {fmt(ob)}% of updates" + (f" (TransLoc: {fmt(tb)}%)." if tb is not None else "."))
 
     kinds, why = [], []
     for cause in d.get("causes") or []:

@@ -431,3 +431,30 @@ def test_orange_flips_and_transloc_only_gaps_are_kept_out_of_the_breaches():
     gold = [{**orange_flip, "key": ("59", "681", "7")}] + [{**r, "key": ("59", "690", "7")} for r in orange_gap]
     out, problems = h.analyze(_filler() + gold, names, None)
     assert out["full_lap_flips"] == 1 and out["only_transloc"] == 2
+
+
+def _countdown(values, rid="59", stop="700", veh="16", t0=9000.0, step=15.0):
+    return [{"t": t0 + step * i, "key": (rid, stop, veh), "remaining": 300.0, "past_m": -500.0,
+             "ours": 10.0, "tl": 20.0, "ours_s": v, "tl_s": 300.0 - step * i, "source": "historical"}
+            for i, v in enumerate(values)]
+
+
+def test_bounce_counts_countdowns_that_jump():
+    steady = _countdown([300, 285, 270, 255, 240])
+    jumpy = _countdown([300, 285, 400, 385, 250], stop="701")   # +130 s up, then -120 s down
+    stats = h.bounce_stats(steady + jumpy, "ours_s")
+    assert stats == {"updates": 8, "bounce_pct": 25.0, "up_pct": 12.5, "down_pct": 12.5}
+    assert h.bounce_stats(steady + jumpy, "tl_s")["bounce_pct"] == 0.0
+
+
+def test_next_lap_and_long_gaps_are_not_bounces():
+    lap = _countdown([60, 2400])                    # served the stop, now shows the next lap
+    gap = _countdown([300, 100], stop="702", step=120.0)  # polls too far apart to compare
+    assert h.bounce_stats(lap + gap, "ours_s") is None
+
+
+def test_analyze_reports_bounce_for_ours_and_transloc():
+    rows = _filler() + _countdown([300, 285, 400, 385, 370] * 1)
+    out, problems = h.analyze(rows, {"59": "Gold Line"})
+    assert out["bounce"]["ours"]["up_pct"] > 0 and out["bounce"]["transloc"]["bounce_pct"] == 0.0
+    assert not any("bounce" in p.lower() for p in problems)

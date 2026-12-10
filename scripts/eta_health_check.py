@@ -266,6 +266,43 @@ def transloc_only_gaps(rows, warmup_until=None, only_route=None):
     return persistent, warmup, single, gaps
 
 
+# Bounce: how much a countdown jumps between two updates for the same bus at the same stop. Between polls t1 -> t2 a
+# steady countdown drops by exactly t2 - t1; anything else is the time shown moving. A move of more than BOUNCE_S is a
+# bounce ("6 min" -> "9 min", or "8 min" -> "3 min" 15 s later). Only polls at most BOUNCE_MAX_GAP_S apart are compared,
+# and the jump to the bus's next lap after it served the stop is not a bounce. Reported, never a breach (user, 2026-12-10).
+BOUNCE_S = 60.0
+BOUNCE_MAX_GAP_S = 45.0
+BOUNCE_NEXT_LAP_S = 600.0
+
+
+def bounce_stats(rows, field, keep=None):
+    """{"updates", "bounce_pct", "up_pct", "down_pct"} for the countdowns in `field` ("ours_s" / "tl_s"), or None.
+    up = the time shown went up or stood still too long (bus later than the screen said a moment ago), down = it
+    dropped faster than the clock (bus suddenly closer)."""
+    seq = defaultdict(list)
+    for r in rows:
+        if r.get(field) is not None and (keep is None or keep(r["key"][0])):
+            seq[r["key"]].append((r["t"], float(r[field])))
+    n = up = down = 0
+    for pts in seq.values():
+        pts.sort()
+        for (t1, s1), (t2, s2) in zip(pts, pts[1:]):
+            if t2 - t1 > BOUNCE_MAX_GAP_S or t2 <= t1:
+                continue
+            if s1 <= 90 and s2 - s1 > BOUNCE_NEXT_LAP_S:
+                continue
+            n += 1
+            move = (s2 - s1) + (t2 - t1)
+            if move > BOUNCE_S:
+                up += 1
+            elif move < -BOUNCE_S:
+                down += 1
+    if not n:
+        return None
+    return {"updates": n, "bounce_pct": round(100.0 * (up + down) / n, 1),
+            "up_pct": round(100.0 * up / n, 1), "down_pct": round(100.0 * down / n, 1)}
+
+
 def on_target(pairs):
     """% of (shown seconds, error) pairs inside ON_TARGET_WINDOWS, or None if none were judgeable."""
     hit = n = 0
@@ -314,6 +351,13 @@ def analyze(rows, names, warmup_until=None):
     if warmup or single:
         out["only_transloc_ignored"] = {"warmup": warmup, "single_poll": single}
 
+    def not_shuttle(rid):
+        return "shuttle" not in names.get(rid, "").lower()
+
+    bounce = {k: bounce_stats(rows, f, not_shuttle) for k, f in (("ours", "ours_s"), ("transloc", "tl_s"))}
+    if any(bounce.values()):
+        out["bounce"] = bounce
+
     srcs = [r["source"] for r in rows if r["ours"] is not None and r["source"]]
     if srcs:
         out["historical_pct"] = round(100.0 * srcs.count("historical") / len(srcs), 1)
@@ -334,6 +378,9 @@ def analyze(rows, names, warmup_until=None):
         pct = on_target((r["ours_s"], r["ours"]) for r in rows if r["key"][0] == rid)
         if pct is not None:
             out["routes"][names.get(rid, rid)]["on_target_pct"] = pct
+        b = bounce_stats(rows, "ours_s", lambda x, rid=rid: x == rid)
+        if b and b["updates"] >= MIN_ROUTE_ROWS:
+            out["routes"][names.get(rid, rid)]["bounce_pct"] = b["bounce_pct"]
         close = [r["ours"] for r in rows if r["ours"] is not None and r["key"][0] == rid and r["remaining"] < CLOSE_IN_S]
         if len(close) >= MIN_ROUTE_ROWS:
             out["routes"][names.get(rid, rid)]["close_in_median_err_s"] = round(statistics.median(close))
