@@ -29,6 +29,7 @@ from typing import List, Dict, Optional, Tuple, Any, Iterable, Union, Sequence, 
 from dataclasses import dataclass, field
 import asyncio, time, math, os, json, re, base64, binascii, hashlib, secrets, csv, io, uuid
 import bisect
+import copy
 from datetime import date, datetime, timedelta, time as dtime, timezone
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
@@ -18349,6 +18350,67 @@ async def eta_uts_stop_arrivals():
         return payload
 
 
+# block group id -> the bus the ETA engine keeps it on, and the service date. TransLoc flips Silver Line [13] Detour
+# between its two buses ~25 times a day (2026-12-10/11, block log: one-second swaps, no outage, nobody at dispatch),
+# leaving one bus on BOTH Detour blocks and the other on none. The engine then read [13]'s timetable for the [14] bus
+# (6-9 min off, 15-27% on target) and gave the [13] bus no block at all. _stable_block_groups undoes such a flip.
+_stable_block_holder: Dict[str, str] = {}
+_stable_block_day: Optional[date] = None
+
+
+def _group_vehicle(group: Dict[str, Any]) -> Optional[str]:
+    vid = group.get("VehicleId") or group.get("VehicleID")
+    return str(vid) if vid not in (None, 0, "0", "") else None
+
+
+def _group_line(group: Dict[str, Any]) -> str:
+    """The line a block group runs ("Silver Line"), from its first block's route name; "" if unknown."""
+    for block in group.get("Blocks") or []:
+        route = block.get("Route") or {}
+        name = str(route.get("Description") or route.get("RouteName") or "")
+        if name:
+            return name.split(" \u2014 ")[0].split(" - ")[0].strip()
+    return ""
+
+
+def _stable_block_groups(block_groups: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
+    """block_groups for the ETA engine: a group TransLoc has just moved from bus A to a bus B that already holds
+    another group on the same line stays on A, as long as A now holds nothing. A bus cannot run two blocks of one line
+    at once, so the move is the feed's doing, not a real swap. Anything else (a real swap, a bus taking a block of
+    another line for later) passes through and becomes the new holder. TransLoc's own data and the double-booked push
+    are untouched."""
+    global _stable_block_day
+    if _stable_block_day != today:
+        _stable_block_holder.clear()
+        _stable_block_day = today
+    holders: Dict[str, List[Dict[str, Any]]] = {}
+    for g in block_groups or []:
+        vid = _group_vehicle(g)
+        if vid:
+            holders.setdefault(vid, []).append(g)
+    out = []
+    for g in block_groups or []:
+        gid = str(g.get("BlockGroupId") or "").strip()
+        vid = _group_vehicle(g)
+        prev = _stable_block_holder.get(gid)
+        line = _group_line(g)
+        if (gid and vid and prev and prev != vid and line and not holders.get(prev)
+                and any(o is not g and _group_line(o) == line for o in holders.get(vid, []))):
+            g = copy.deepcopy(g)
+            g["VehicleId"] = int(prev) if prev.isdigit() else prev
+            for block in g.get("Blocks") or []:
+                if "VehicleId" in block:
+                    block["VehicleId"] = g["VehicleId"]
+                for trip in block.get("Trips") or []:
+                    for k in ("VehicleID", "VehicleId"):
+                        if trip.get(k) not in (None, 0):
+                            trip[k] = g["VehicleId"]
+        elif gid and vid:
+            _stable_block_holder[gid] = vid
+        out.append(g)
+    return out
+
+
 def _vehicle_block_windows() -> Dict[str, List[Tuple[str, Optional[int], Optional[int]]]]:
     """vehicle_id (str) -> [(block_id in "[NN]" form, start_ts_ms, end_ts_ms), ...]
     for every block TransLoc's dispatch data assigns that vehicle today.
@@ -18367,7 +18429,8 @@ def _vehicle_block_windows() -> Dict[str, List[Tuple[str, Optional[int], Optiona
     Reads from the already-cached block_groups (refreshed every
     BLOCK_REFRESH_S), no extra network call."""
     block_groups = (getattr(state, "blocks_cache", None) or {}).get("block_groups") or []
-    return _build_block_mapping_with_times(block_groups)
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    return _build_block_mapping_with_times(_stable_block_groups(block_groups, today))
 
 
 def _current_block_id_for_vehicle(

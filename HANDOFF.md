@@ -52,6 +52,11 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-11 · [home] · ETA engine ignores TransLoc's Silver Detour block flips (DEPLOYED)
+- TransLoc flips Silver [13] Detour between the two Silver buses ~25x a day (one-second swaps, no outage): one bus then holds BOTH Detour blocks, the other none. 12-11 05:00 run: 20331 on its own [14] Detour 26-52 s median miss; while TransLoc also had it on [13] Detour, 364-544 s (15-27% on target); 17332 had no block and no ETAs. Silver 56% on target overall.
+- `app._stable_block_groups` (used by `_vehicle_block_windows`, the engine's only block source): a group TransLoc moves from bus A to a bus B that already holds another group of the SAME line stays on A while A holds nothing. Real swaps and a bus taking another line's block pass through. TransLoc's data, the double-booked push and the block log are untouched. State is in memory: after a deploy during a flipped state it learns at the next flip back.
+- Same run: Gold 14132 [11]'s 1,294 early rows were predictions made 06:30-07:10 for stops past Hereford, which it left at 07:07:53 against 07:10 (driver early, not engine). Its 08:17 NGPG 'shown 38 min' was ONE poll (62 s -> 2305 -> Due) on stop 1076; not chased.
+
 ### 2026-12-10 · [home] · GTFS publishes the exam timetables (DEPLOYED)
 - `gtfs_feed.py`: exam sheets are their own `exam_*` services, on Exam Service days only; `full_*` (lines with recess/exam sheets) now skips exam days too, same rule as `uts_blocks._groups_for_day`. Lines without one (Silver, Night Pilot) keep `daily_*`.
 - `config/gtfs.json` green `exam_transloc_ids: ["66"]`: Green's exam-week TransLoc route. Exam trips use it where it serves the leg, regular trips never do. Gold's exam service is on 57 and Orange's on 53, already listed. Live check: 283 exam trips (Gold 57, Green 66, Orange 53, Loops after 18:00), no warnings.

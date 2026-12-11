@@ -132,3 +132,27 @@ def test_block_assignment_log_records_changes_and_outages(tmp_path, monkeypatch)
     assert (events[4]["group"], events[4]["bus"]) == ("[14]", "17232")
     only_172 = app.read_block_assignment_changes(day, bus="172")
     assert "[14] Detour" not in only_172[0]["groups"]
+
+
+def test_the_engine_ignores_translocs_flip_of_a_block_onto_a_bus_that_already_has_one():
+    from datetime import date
+    def grp(gid, vid, line="Silver Line"):
+        return {"BlockGroupId": gid, "VehicleId": vid,
+                "Blocks": [{"Route": {"Description": line}, "VehicleId": vid, "Trips": [{"VehicleID": vid}]}]}
+    day = date(2026, 12, 11)
+    app._stable_block_holder.clear()
+    # 06:45: each bus on its own Detour block.
+    out = app._stable_block_groups([grp("[13] Detour", 17332), grp("[14] Detour", 20331)], day)
+    assert [g["VehicleId"] for g in out] == [17332, 20331]
+    # 07:01: TransLoc moves [13] onto 20331, which already runs [14]; 17332 is left with nothing. Keep it on 17332.
+    out = app._stable_block_groups([grp("[13] Detour", 20331), grp("[14] Detour", 20331)], day)
+    assert out[0]["VehicleId"] == 17332 and out[0]["Blocks"][0]["Trips"][0]["VehicleID"] == 17332
+    assert out[1]["VehicleId"] == 20331
+    # A real swap (the old bus took another block) goes through.
+    out = app._stable_block_groups([grp("[13] Detour", 20331), grp("[14] Detour", 17332)], day)
+    assert [g["VehicleId"] for g in out] == [20331, 17332]
+    # So does a bus taking a block of another line for later.
+    app._stable_block_holder.clear()
+    app._stable_block_groups([grp("[09]", 14432, "Gold Line"), grp("[03]", 17432, "Night Pilot")], day)
+    out = app._stable_block_groups([grp("[09]", 14432, "Gold Line"), grp("[03]", 14432, "Night Pilot")], day)
+    assert out[1]["VehicleId"] == 14432
