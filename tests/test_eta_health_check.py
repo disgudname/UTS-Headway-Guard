@@ -458,3 +458,34 @@ def test_analyze_reports_bounce_for_ours_and_transloc():
     out, problems = h.analyze(rows, {"59": "Gold Line"})
     assert out["bounce"]["ours"]["up_pct"] > 0 and out["bounce"]["transloc"]["bounce_pct"] == 0.0
     assert not any("bounce" in p.lower() for p in problems)
+
+
+def test_usual_on_target_uses_the_same_slot_only():
+    run = {"when": "2026-12-14T01:30:00-05:00", "day": "Mon", "minutes": 30.0, "service_level": "full"}
+    same = [{**run, "when": f"2026-12-0{d}T01:30:00-05:00", "day": "Tue", "on_target_pct": p}
+            for d, p in ((1, 96.0), (2, 97.0), (3, 91.0))]
+    other = [{**run, "when": "2026-12-05T01:30:00-05:00", "day": "Sat", "on_target_pct": 10.0},
+             {**run, "when": "2026-12-04T02:30:00-05:00", "on_target_pct": 10.0}]
+    assert h.usual_on_target(run, same + other) == 96.0
+    assert h.usual_on_target(run, same[:2] + other) is None  # too few runs of this slot
+
+
+def test_miss_detail_names_the_bus_behind_the_misses():
+    # Night Pilot 2026-12-14 01:30: its one bus sat 10 min at Runk; the next two stops were ~11 min after our time.
+    bad = [{"t": 1000.0 + i, "key": ("59", "737" if i % 2 else "738", "28"), "remaining": 600.0, "past_m": -500.0,
+            "ours": -650.0, "tl": -100.0, "ours_s": 600.0, "tl_s": 700.0, "source": "historical"} for i in range(20)]
+    good = [{**r, "key": ("59", "739", "28"), "ours": 5.0} for r in bad]
+    stops = {("59", "737"): (0, 0, "Maury Ave (Southbound)"), ("59", "738"): (0, 0, "Jefferson Park Ave @ Observatory Ave")}
+    d = h.miss_detail(bad + good, {"59": "Night Pilot"}, stops, {"28": "17432"})
+    assert d["misses"] == 20 and d["later"] == 20
+    top = d["top"][0]
+    assert (top["bus"], top["route"], top["share_pct"], top["median_err_s"]) == ("17432", "Night Pilot", 100, -650)
+    assert set(top["stops"]) == {"Maury Ave (Southbound)", "Jefferson Park Ave @ Observatory Ave"}
+
+
+def test_diagnose_calls_out_a_run_well_below_usual():
+    summary = {"routes": {}, "breaches": [], "on_target_pct": 66.4, "below_usual": {
+        "usual_pct": 96.0, "misses": 215, "top": [{"bus": "17432", "route": "Night Pilot", "share_pct": 99,
+                                                   "median_err_s": -656, "stops": ["Maury Ave (Southbound)"]}]}}
+    causes = h.diagnose(summary)
+    assert any(c.startswith("BELOW USUAL") and "17432" in c and "10 min after" in c for c in causes)

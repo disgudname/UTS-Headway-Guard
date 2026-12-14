@@ -19,7 +19,7 @@ import statistics
 import sys
 import time
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -89,6 +89,10 @@ CLOSE_IN_OK_S = 45
 SLOWER_THAN_USUAL_S = 45
 USUAL_RUNS = 10
 MIN_USUAL_RUNS = 3
+# A run whose on-target share is this many points under the slot's usual is called out even with no breach: on
+# 2026-12-14 01:30 Night Pilot scored 66% (usual 86-99) because its one bus sat 10 min at Runk, every miss on the
+# late side, and the push read "ALL GOOD".
+ON_TARGET_DROP_PTS = 15
 
 
 def watch(end, every, log):
@@ -565,6 +569,47 @@ def usual_route_errors(summary, earlier):
     return {name: round(statistics.median(v[-USUAL_RUNS:])) for name, v in seen.items() if len(v) >= MIN_USUAL_RUNS}
 
 
+def usual_on_target(summary, earlier):
+    """Median on_target_pct of the last USUAL_RUNS earlier runs of the same slot (see usual_route_errors), or None."""
+    def slot(d):
+        day = d.get("day")
+        return (str(d.get("when", ""))[11:16], d.get("minutes"), day if day in ("Sat", "Sun") else "wk", d.get("service_level") or "full",
+                is_game_day(d))
+
+    seen = [d["on_target_pct"] for d in earlier
+            if d.get("on_target_pct") is not None and slot(d) == slot(summary) and d.get("when") != summary.get("when")
+            and not any(n.get("source") != "transloc" for n in d.get("notices") or [])]
+    return round(statistics.median(seen[-USUAL_RUNS:]), 1) if len(seen) >= MIN_USUAL_RUNS else None
+
+
+def miss_detail(rows, names, stops, buses):
+    """Who is behind the off-target ETAs: {"misses", "later", "earlier", "top": [{bus, route, share, stops}]}."""
+    def window(shown):
+        return next(((early, late) for upto, early, late in ON_TARGET_WINDOWS if shown < upto), None)
+
+    misses = []
+    for r in rows:
+        if r["ours"] is None or r["tl"] is None or "shuttle" in names.get(r["key"][0], "").lower():
+            continue
+        w = window(r["ours_s"]) if r.get("ours_s") is not None else None
+        if w and not (-w[1] <= r["ours"] <= w[0]):
+            misses.append(r)
+    if not misses:
+        return None
+    by_bus = defaultdict(list)
+    for r in misses:
+        by_bus[(r["key"][2], r["key"][0])].append(r)
+    top = []
+    for (vid, rid), rs in sorted(by_bus.items(), key=lambda kv: -len(kv[1]))[:2]:
+        at = Counter((stops.get((r["key"][0], r["key"][1])) or (0, 0, str(r["key"][1])))[2] for r in rs)
+        top.append({"bus": buses.get(str(vid), str(vid)), "route": names.get(rid, rid),
+                    "share_pct": round(100.0 * len(rs) / len(misses)),
+                    "median_err_s": round(statistics.median(r["ours"] for r in rs)),
+                    "stops": [name for name, _ in at.most_common(2)]})
+    return {"misses": len(misses), "later": sum(1 for r in misses if r["ours"] < 0),
+            "earlier": sum(1 for r in misses if r["ours"] > 0), "top": top}
+
+
 def diagnose(summary, earlier=()):
     """One plain line per thing that is off, each starting with whose fault it is:
     BUSES SLOW (slower than usual today: road or dwell), ENGINE LEAN (the same gap most days in this slot: our history
@@ -630,6 +675,16 @@ def diagnose(summary, earlier=()):
             out.append(f"{whose('TransLoc-only')} -- {b}")
         elif "real history" in b:
             out.append(f"ENGINE -- {b}")
+    below = summary.get("below_usual")
+    if below:
+        who = ""
+        top = (below.get("top") or [None])[0]
+        if top and top["share_pct"] >= 50:
+            side = "after" if top["median_err_s"] < 0 else "before"
+            who = (f"; {top['share_pct']}% of the misses were bus {top['bus']} on {top['route']}, mostly at "
+                   f"{' and '.join(top['stops'])} (it came {abs(top['median_err_s']) // 60} min {side} our time)")
+        out.append(f"BELOW USUAL -- on target {summary.get('on_target_pct')}% against {below['usual_pct']}% usual for this "
+                   f"slot{who}")
     if summary.get("breaches"):
         for n in summary.get("notices") or []:
             where = ", ".join(n.get("routes") or []) or (f"stops {', '.join(n['stop_ids'])}" if n.get("stop_ids") else "system-wide")
@@ -804,6 +859,14 @@ def main():
         summary["suspects"] = [d["text"] for d in suspects]
         # (kind, verdict) for every breach kind a suspect covers, including ones folded into its line ("also").
         summary["suspect_verdicts"] = sorted({(k, d["verdict"]) for d in suspects for k in [d["kind"], *d.get("also", [])]})
+    try:  # extra detail only
+        usual = usual_on_target(summary, earlier_results())
+        if usual is not None and summary.get("on_target_pct") is not None:
+            summary["usual_on_target_pct"] = usual
+            if summary["on_target_pct"] < usual - ON_TARGET_DROP_PTS:
+                summary["below_usual"] = {"usual_pct": usual, **(miss_detail(rows, names, stops, bus_names()) or {})}
+    except Exception as exc:
+        summary["below_usual_error"] = f"{type(exc).__name__}: {exc}"
     summary["causes"] = diagnose(summary, earlier_results())
     RESULTS.parent.mkdir(parents=True, exist_ok=True)
     with RESULTS.open("a", encoding="utf-8") as f:

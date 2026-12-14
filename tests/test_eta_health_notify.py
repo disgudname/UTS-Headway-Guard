@@ -37,3 +37,13 @@ def test_engine_cause_is_problem():
 def test_inconclusive_and_error_are_heads_up():
     assert n.fallback_summary(json.dumps({"inconclusive": "no buses"})).startswith("HEADS UP")
     assert n.fallback_summary(json.dumps({"error": "timeout"})).startswith("HEADS UP")
+
+
+def test_well_below_usual_is_heads_up_and_names_the_bus():
+    msg = n.fallback_summary(_result(
+        on_target_pct=66.4, breaches=[],
+        causes=["BELOW USUAL -- on target 66.4% against 96.0% usual for this slot; 99% of the misses were bus 17432"],
+        below_usual={"usual_pct": 96.0, "top": [{"bus": "17432", "route": "Night Pilot", "share_pct": 99,
+                                                  "median_err_s": -656, "stops": ["Maury Ave (Southbound)"]}]}))
+    assert msg.startswith("HEADS UP")
+    assert "usual 96%" in msg and "17432 Night Pilot" in msg and "10 min after our time at Maury Ave" in msg

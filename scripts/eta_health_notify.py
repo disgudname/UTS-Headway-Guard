@@ -78,6 +78,12 @@ rows PLANNED: say it as "we showed no time at N stops where TransLoc had one", w
 name them.
 Those two counts leave out Orange (it is scored on its own); Orange's are in "separately_scored_counts" and never
 make line 1 PROBLEM by themselves: at most one line, "Orange: N stops with no time (detour TransLoc does not track)".
+"below_usual", when present, means the on-target score was 15+ points under what this time of day usually scores
+("usual_pct"), even though nothing else tripped: line 1 is then at least HEADS UP, never ALL GOOD, and one line says
+so with the usual score and, when "top" names a bus with share_pct 50 or more, that bus, its route, the stops in
+"stops" and how many minutes after (median_err_s below 0) or before (above 0) our time it came, e.g. "Well below the
+usual 95% for this time: mostly bus 17432 Night Pilot, 11 min after our time at Maury Ave and Observatory Ave." If the
+suspects show the bus sat still somewhere, say where and how long. It is PROBLEM only if the causes also blame us.
 "historical_pct" below 5 is a PROBLEM too ("our trip-time history looks empty"); otherwise never mention it.
 Purple Line staging holds change daily: judge Purple only on what the fields say about it, and never let Purple alone
 make line 1 PROBLEM.
@@ -151,7 +157,7 @@ def review(last):
 # Anything not listed (ENGINE, ENGINE, ONE BUS, ENGINE (RECURRING ...)) is ours to fix: PROBLEM.
 _FINE = ("ONE BUS", "PROBABLY ONE BUS", "SERVICE ALERT", "PURPLE", "Purple staging", "LOT SHUTTLES", "SMALL", "PLANNED", "ENGINE LEAN")
 _WORTH_KNOWING = ("BUSES SLOW", "BUSES SLOWER THAN HISTORY", "ONE OF A FEW BUSES", "A FEW BUSES",
-                  "SEVERAL BUSES")
+                  "SEVERAL BUSES", "BELOW USUAL")
 _SKIP_ROUTES = ("Purple", "Lots Shuttle", "Fan Shuttle")
 
 
@@ -248,6 +254,15 @@ def fallback_summary(last):
             why.append(f"{route}: buses ran slower than usual (traffic or long stops).")
         elif label.startswith("Purple staging"):
             why.append("Purple Line: buses left their staging holds early, as usual.")
+        elif label.startswith("BELOW USUAL"):
+            below = d.get("below_usual") or {}
+            line = f"Well below the usual {round(below.get('usual_pct', 0))}% for this time"
+            top = (below.get("top") or [None])[0]
+            if top and top.get("share_pct", 0) >= 50:
+                side = "after" if top["median_err_s"] < 0 else "before"
+                line += (f": mostly bus {top['bus']} {top['route'].split(' — ')[0]}, which came "
+                         f"{abs(top['median_err_s']) // 60} min {side} our time at {' and '.join(top['stops'])}")
+            why.insert(0, line + ".")
     if (d.get("historical_pct") or 100) < 5:
         kinds.append("problem")
         why.insert(0, "Our trip-time history looks empty.")
