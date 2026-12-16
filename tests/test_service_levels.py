@@ -47,3 +47,10 @@ def test_logged_day_overrides_the_default_and_survives_a_restart(tmp_path):
     }
     assert again.level(date(2026, 10, 7)) == "full"
     assert list(json.loads((tmp_path / "service_levels.json").read_text())["days"]) == ["2026-10-05"]
+
+
+def test_health_commuter_is_its_own_recess_like_level():
+    # 2026-12-24 / 12-28..31 on the UTS calendar: only Purple runs, through holiday traffic. Its hop history must not
+    # land in the Full Service buckets (11-25 did, logged as a Full Service default).
+    assert sl.level_from_calendar("Health Commuter") == "health"
+    assert sl.history_class("health") == "recess"

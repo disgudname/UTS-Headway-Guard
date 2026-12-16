@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-09T09:09:36",
+  "generated_at": "2026-12-16T11:41:18",
   "source_files": {
     "Gold Line": "Gold Line 08.11.2026.xlsx",
     "Green Line": "Green Line 08.10.2026.xlsx",
@@ -440,12 +440,15 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
               18000,
-              "CSW"
+              "CHP"
             ],
             [
               18600,
@@ -639,10 +642,6 @@
             "until_code": "HER",
             "last_code": null,
             "then": "lot"
-          },
-          "route_change": {
-            "leave_code": "BAR",
-            "leave_s": 64200
           }
         },
         {
@@ -1313,7 +1312,10 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
@@ -1512,10 +1514,6 @@
             "until_code": "BAR",
             "last_code": null,
             "then": "lot"
-          },
-          "route_change": {
-            "leave_code": "HER",
-            "leave_s": 64200
           }
         },
         {
@@ -2488,172 +2486,175 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
               27600,
-              "MP"
+              "HER"
             ],
             [
               28800,
-              "HER"
+              "MP"
             ],
             [
               30000,
-              "MP"
+              "HER"
             ],
             [
               31200,
-              "HER"
+              "MP"
             ],
             [
               32400,
-              "MP"
+              "HER"
             ],
             [
               33600,
-              "HER"
+              "MP"
             ],
             [
               34800,
-              "MP"
+              "HER"
             ],
             [
               36000,
-              "HER"
+              "MP"
             ],
             [
               37200,
-              "MP"
+              "HER"
             ],
             [
               38400,
-              "HER"
+              "MP"
             ],
             [
               39600,
-              "MP"
+              "HER"
             ],
             [
               40800,
-              "HER"
+              "MP"
             ],
             [
               42000,
-              "MP"
+              "HER"
             ],
             [
               43200,
-              "HER"
+              "MP"
             ],
             [
               44400,
-              "MP"
+              "HER"
             ],
             [
               45600,
-              "HER"
+              "MP"
             ],
             [
               46800,
-              "MP"
+              "HER"
             ],
             [
               48000,
-              "HER"
+              "MP"
             ],
             [
               49200,
-              "MP"
+              "HER"
             ],
             [
               50400,
-              "HER"
+              "MP"
             ],
             [
               51600,
-              "MP"
+              "HER"
             ],
             [
               52800,
-              "HER"
+              "MP"
             ],
             [
               54000,
-              "MP"
+              "HER"
             ],
             [
               55200,
-              "HER"
+              "MP"
             ],
             [
               56400,
-              "MP"
+              "HER"
             ],
             [
               57600,
-              "HER"
+              "MP"
             ],
             [
               58800,
-              "MP"
+              "HER"
             ],
             [
               60000,
-              "HER"
+              "MP"
             ],
             [
               61200,
-              "MP"
+              "HER"
             ],
             [
               62400,
-              "HER"
-            ],
-            [
-              63600,
               "MP"
             ],
             [
-              64800,
+              63600,
               "HER"
             ],
             [
+              64800,
+              "MP"
+            ],
+            [
               65400,
-              "CHP"
+              "JPA"
             ],
             [
               66600,
-              "JPA"
+              "CHP"
             ],
             [
               67800,
-              "CHP"
+              "JPA"
             ],
             [
               69000,
-              "JPA"
-            ],
-            [
-              70200,
               "CHP"
             ],
             [
-              71400,
+              70500,
               "JPA"
+            ],
+            [
+              72000,
+              "CHP"
             ]
           ],
           "service": "recess",
           "out_of_service": {
-            "leave_code": "JPA",
-            "leave_s": 71400,
-            "until_code": "CHP",
-            "last_code": null,
+            "leave_code": "CHP",
+            "leave_s": 72000,
+            "until_code": "MAD",
+            "last_code": "JPA",
             "then": "lot"
           },
           "route_change": {
-            "leave_code": "HER",
+            "leave_code": "MP",
             "leave_s": 64800
           }
         },
@@ -3076,172 +3077,175 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
               27600,
-              "HER"
+              "MP"
             ],
             [
               28800,
-              "MP"
+              "HER"
             ],
             [
               30000,
-              "HER"
+              "MP"
             ],
             [
               31200,
-              "MP"
+              "HER"
             ],
             [
               32400,
-              "HER"
+              "MP"
             ],
             [
               33600,
-              "MP"
+              "HER"
             ],
             [
               34800,
-              "HER"
+              "MP"
             ],
             [
               36000,
-              "MP"
+              "HER"
             ],
             [
               37200,
-              "HER"
+              "MP"
             ],
             [
               38400,
-              "MP"
+              "HER"
             ],
             [
               39600,
-              "HER"
+              "MP"
             ],
             [
               40800,
-              "MP"
+              "HER"
             ],
             [
               42000,
-              "HER"
+              "MP"
             ],
             [
               43200,
-              "MP"
+              "HER"
             ],
             [
               44400,
-              "HER"
+              "MP"
             ],
             [
               45600,
-              "MP"
+              "HER"
             ],
             [
               46800,
-              "HER"
+              "MP"
             ],
             [
               48000,
-              "MP"
+              "HER"
             ],
             [
               49200,
-              "HER"
+              "MP"
             ],
             [
               50400,
-              "MP"
+              "HER"
             ],
             [
               51600,
-              "HER"
+              "MP"
             ],
             [
               52800,
-              "MP"
+              "HER"
             ],
             [
               54000,
-              "HER"
+              "MP"
             ],
             [
               55200,
-              "MP"
+              "HER"
             ],
             [
               56400,
-              "HER"
+              "MP"
             ],
             [
               57600,
-              "MP"
+              "HER"
             ],
             [
               58800,
-              "HER"
+              "MP"
             ],
             [
               60000,
-              "MP"
+              "HER"
             ],
             [
               61200,
-              "HER"
+              "MP"
             ],
             [
               62400,
-              "MP"
-            ],
-            [
-              63600,
               "HER"
             ],
             [
-              64800,
+              63600,
               "MP"
             ],
             [
+              64800,
+              "HER"
+            ],
+            [
               65400,
-              "JPA"
+              "CHP"
             ],
             [
               66600,
-              "CHP"
+              "JPA"
             ],
             [
               67800,
-              "JPA"
+              "CHP"
             ],
             [
               69000,
-              "CHP"
-            ],
-            [
-              70200,
               "JPA"
             ],
             [
-              71400,
+              70500,
               "CHP"
+            ],
+            [
+              72000,
+              "JPA"
             ]
           ],
           "service": "recess",
           "out_of_service": {
-            "leave_code": "CHP",
-            "leave_s": 71400,
-            "until_code": "JPA",
+            "leave_code": "JPA",
+            "leave_s": 72000,
+            "until_code": "CHP",
             "last_code": null,
             "then": "lot"
           },
           "route_change": {
-            "leave_code": "MP",
+            "leave_code": "HER",
             "leave_s": 64800
           }
         },
@@ -3971,176 +3975,179 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
               27000,
-              "MP"
+              "CSW"
             ],
             [
               28200,
-              "CSW"
+              "MP"
             ],
             [
               29400,
-              "MP"
+              "CSW"
             ],
             [
               30600,
-              "CSW"
+              "MP"
             ],
             [
               31800,
-              "MP"
+              "CSW"
             ],
             [
               33000,
-              "CSW"
+              "MP"
             ],
             [
               34200,
-              "MP"
+              "CSW"
             ],
             [
               35400,
-              "CSW"
+              "MP"
             ],
             [
               36600,
-              "MP"
+              "CSW"
             ],
             [
               37800,
-              "CSW"
+              "MP"
             ],
             [
               39000,
-              "MP"
+              "CSW"
             ],
             [
               40200,
-              "CSW"
+              "MP"
             ],
             [
               41400,
-              "MP"
+              "CSW"
             ],
             [
               42600,
-              "CSW"
+              "MP"
             ],
             [
               43800,
-              "MP"
+              "CSW"
             ],
             [
               45000,
-              "CSW"
+              "MP"
             ],
             [
               46200,
-              "MP"
+              "CSW"
             ],
             [
               47400,
-              "CSW"
+              "MP"
             ],
             [
               48600,
-              "MP"
+              "CSW"
             ],
             [
               49800,
-              "CSW"
+              "MP"
             ],
             [
               51000,
-              "MP"
+              "CSW"
             ],
             [
               52200,
-              "CSW"
+              "MP"
             ],
             [
               53400,
-              "MP"
+              "CSW"
             ],
             [
               54600,
-              "CSW"
+              "MP"
             ],
             [
               55800,
-              "MP"
+              "CSW"
             ],
             [
               57000,
-              "CSW"
+              "MP"
             ],
             [
               58200,
-              "MP"
+              "CSW"
             ],
             [
               59400,
-              "CSW"
+              "MP"
             ],
             [
               60600,
-              "MP"
+              "CSW"
             ],
             [
               61800,
-              "CSW"
-            ],
-            [
-              63000,
               "MP"
             ],
             [
-              64200,
+              63000,
               "CSW"
             ],
             [
+              64200,
+              "MP"
+            ],
+            [
               64800,
-              "PIN"
+              "LIB"
             ],
             [
               66000,
-              "LIB"
+              "PIN"
             ],
             [
               67200,
-              "PIN"
+              "LIB"
             ],
             [
               68400,
-              "LIB"
+              "PIN"
             ],
             [
               69600,
-              "PIN"
-            ],
-            [
-              70800,
               "LIB"
             ],
             [
-              72000,
+              70800,
               "PIN"
+            ],
+            [
+              72000,
+              "LIB"
             ]
           ],
           "service": "recess",
           "out_of_service": {
-            "leave_code": "PIN",
+            "leave_code": "LIB",
             "leave_s": 72000,
-            "until_code": "LIB",
+            "until_code": "PIN",
             "last_code": null,
             "then": "lot"
           },
           "route_change": {
-            "leave_code": "CSW",
+            "leave_code": "MP",
             "leave_s": 64200
           }
         },
@@ -4556,176 +4563,179 @@
         {
           "weekdays": [
             0,
-            1
+            1,
+            2,
+            3,
+            4
           ],
           "stops": [
             [
               27000,
-              "CSW"
+              "MP"
             ],
             [
               28200,
-              "MP"
+              "CSW"
             ],
             [
               29400,
-              "CSW"
+              "MP"
             ],
             [
               30600,
-              "MP"
+              "CSW"
             ],
             [
               31800,
-              "CSW"
+              "MP"
             ],
             [
               33000,
-              "MP"
+              "CSW"
             ],
             [
               34200,
-              "CSW"
+              "MP"
             ],
             [
               35400,
-              "MP"
+              "CSW"
             ],
             [
               36600,
-              "CSW"
+              "MP"
             ],
             [
               37800,
-              "MP"
+              "CSW"
             ],
             [
               39000,
-              "CSW"
+              "MP"
             ],
             [
               40200,
-              "MP"
+              "CSW"
             ],
             [
               41400,
-              "CSW"
+              "MP"
             ],
             [
               42600,
-              "MP"
+              "CSW"
             ],
             [
               43800,
-              "CSW"
+              "MP"
             ],
             [
               45000,
-              "MP"
+              "CSW"
             ],
             [
               46200,
-              "CSW"
+              "MP"
             ],
             [
               47400,
-              "MP"
+              "CSW"
             ],
             [
               48600,
-              "CSW"
+              "MP"
             ],
             [
               49800,
-              "MP"
+              "CSW"
             ],
             [
               51000,
-              "CSW"
+              "MP"
             ],
             [
               52200,
-              "MP"
+              "CSW"
             ],
             [
               53400,
-              "CSW"
+              "MP"
             ],
             [
               54600,
-              "MP"
+              "CSW"
             ],
             [
               55800,
-              "CSW"
+              "MP"
             ],
             [
               57000,
-              "MP"
+              "CSW"
             ],
             [
               58200,
-              "CSW"
+              "MP"
             ],
             [
               59400,
-              "MP"
+              "CSW"
             ],
             [
               60600,
-              "CSW"
+              "MP"
             ],
             [
               61800,
-              "MP"
-            ],
-            [
-              63000,
               "CSW"
             ],
             [
-              64200,
+              63000,
               "MP"
             ],
             [
+              64200,
+              "CSW"
+            ],
+            [
               64800,
-              "LIB"
+              "PIN"
             ],
             [
               66000,
-              "PIN"
+              "LIB"
             ],
             [
               67200,
-              "LIB"
+              "PIN"
             ],
             [
               68400,
-              "PIN"
+              "LIB"
             ],
             [
               69600,
-              "LIB"
-            ],
-            [
-              70800,
               "PIN"
             ],
             [
-              72000,
+              70800,
               "LIB"
+            ],
+            [
+              72000,
+              "PIN"
             ]
           ],
           "service": "recess",
           "out_of_service": {
-            "leave_code": "LIB",
+            "leave_code": "PIN",
             "leave_s": 72000,
-            "until_code": "PIN",
+            "until_code": "LIB",
             "last_code": null,
             "then": "lot"
           },
           "route_change": {
-            "leave_code": "MP",
+            "leave_code": "CSW",
             "leave_s": 64200
           }
         },

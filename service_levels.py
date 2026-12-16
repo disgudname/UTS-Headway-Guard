@@ -6,7 +6,7 @@ KEEP_HISTORY_DAYS; this log is never pruned. One entry per date in <data dir>/se
     {"days": {"2026-10-05": {"level": "recess", "label": "Recess Service", "notes": "Fall Break", "source": "calendar"}}}
 
 Levels: "full", "exam" (exam service), "recess" (fall break, Thanksgiving...), "summer" (summer service, a form
-of recess) and "none". The name is kept for the record; the ETA history only cares whether a day was recess-like
+of recess), "health" ("Health Commuter": Purple only, around the holidays) and "none". The name is kept for the record; the ETA history only cares whether a day was recess-like
 (history_class), and exam days count as regular there.
 """
 
@@ -20,7 +20,8 @@ from typing import Any, Dict, Optional
 from service_schedule import _write_atomic
 
 FULL, EXAM, RECESS, SUMMER, NONE = "full", "exam", "recess", "summer", "none"
-RECESS_LIKE = (RECESS, SUMMER)
+HEALTH = "health"  # "Health Commuter" (e.g. 2026-11-25, 12-24, 12-28..31): only Purple runs, holiday traffic
+RECESS_LIKE = (RECESS, SUMMER, HEALTH)
 
 # For dates with no logged entry (user, 2026-10-05): exam service ran 2026-04-29 through 2026-05-08, summer service
 # 2026-05-11 through 2026-08-19, and every day since 2026-08-20 has been Full Service apart from the breaks the
@@ -35,6 +36,8 @@ FULL_SINCE = date(2026, 8, 20)
 def level_from_calendar(text: Any) -> Optional[str]:
     """The calendar's "UVA Transit" cell ("Full Service", "Recess Service", "No Service"...) as a level, or None."""
     t = str(text or "").lower()
+    if "health" in t:
+        return HEALTH
     if "summer" in t:
         return SUMMER
     if "exam" in t:
