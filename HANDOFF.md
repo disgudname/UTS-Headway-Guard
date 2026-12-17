@@ -52,6 +52,12 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-17 · [home] · GTFS through the break: Night Pilot follows its own calendar column; 12-18 ends 20:00
+- The UTS calendar now runs to 2027-01-29, so /gtfs.zip does too: 12-21..23 and 01-04..15 Recess, 12-24 + 12-28..31 Health Commuter (Purple only), 01-19 on Full Service + "Weekend Service" Sat/Sun.
+- Bug fixed: Night Pilot ([03]/[04], GTFS route `night-pilot`) was published on every weekday its sheet lists, including 12-18 and all recess days, where the calendar's "Night Pilot" column says No Service. Its blocks are now kind `night` and run only when that column isn't "No Service" (`Inputs.night_pilot_runs`, app `_gtfs_night_pilot_runs`).
+- 12-18 "Exam Service Ends at 8:00PM" but the exam sheets run to 22:00: `config/service_overrides.json` gained `end` (HH:MM, GTFS only; trips leaving at/after it are filed `{kind}-from{HHMM}`), set for 12-18. The engine needs nothing (no buses = no ETAs).
+- OPEN: from 01-19 (spring Full Service) the feed publishes the FALL 2026 sheets. Swap in the Spring 2027 block packages when dispatch has them (`config/uts_active_sheets.json` + `build_uts_blocks.py`); also `recess_sheets` for spring break.
+
 ### 2026-12-16 · [home] · Winter recess prep: recess sheets -> Winter Recess 25-26; "Health Commuter" is its own level
 - UTS calendar after exams: Fri 12-18 Exam Service ends 20:00 (no Night Pilot); 12-19/20 none; **12-21..23 Recess Service**; **12-24 Health Commuter**; 12-25..27 none; **12-28..31 Health Commuter**; calendar ends 12-31 (GTFS feed ends there too).
 - `recess_sheets` were the Fall Break 2025 sheets, which are Mon-Tue only: Wed 12-23 would have had NO recess groups (no holds at all). Now `Gold/Green/Orange Winter Recess 25-26` (Mon-Fri, same blocks [01] [02] [05] [07] [09] [11], same times as fall break; Gold [09] loses the CSW stop). Rebuilt `config/uts_blocks.json`: only the recess groups changed. These are LAST winter's sheets: the workbooks on WATCHTOWER are from August and have no 26-27 recess sheet; swap if dispatch issues a new one. For spring break, point `recess_sheets` back at a spring recess sheet.

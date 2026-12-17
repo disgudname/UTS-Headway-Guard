@@ -43,6 +43,11 @@ EXAM_LEVEL = "exam"
 # "Health Commuter" on the UTS calendar (e.g. Wed 2026-11-25, the day before Thanksgiving): only Purple, the health
 # system commuter line, runs.
 HEALTH_LEVEL = "health"
+# The GTFS route whose block trips follow the calendar's own "Night Pilot" column ("No Service" on exam Fridays,
+# recess and holidays even when the rest of UVA Transit runs). config/gtfs.json "night_pilot_route_id" overrides it.
+NIGHT_ROUTE_ID = "night-pilot"
+NIGHT_KIND = "night"
+_CUT_RE = re.compile(r"^(.*?)(?:-before(\d{4}))?(?:-from(\d{4}))?$")
 
 # Seconds in a day, and the earliest a route-change note can act as the change point when a block has no "EVENING
 # ROUTE CHANGE" note (Orange [06] leaves MP at 18:00 on the post-1800 route; see uts_blocks.route_change_plan).
@@ -299,6 +304,10 @@ class Inputs:
     known_until: Optional[date] = None               # last date the service calendar covers; the feed stops there
     # seconds after midnight before which no block-timetable trip runs that day (config/service_overrides.json), or None
     day_start: Optional[Callable[[date], Optional[int]]] = None
+    # seconds after midnight from which no block-timetable trip runs that day ("Exam Service Ends at 8:00PM"), or None
+    day_end: Optional[Callable[[date], Optional[int]]] = None
+    # does Night Pilot run on the evening of this date (the calendar's "Night Pilot" column)? None: always
+    night_pilot_runs: Optional[Callable[[date], bool]] = None
 
     @property
     def end(self) -> date:
@@ -336,12 +345,29 @@ class _Feed:
         # under its own service "{kind}-before{HHMM}", which skips every day whose start is at or after that time.
         self.cutoffs: List[int] = sorted({s for s in (self._day_start(inp.start + timedelta(days=k))
                                                       for k in range((inp.end - inp.start).days + 1)) if s})
+        # Early ends (Inputs.day_end), the same way: a trip leaving at or after one is filed "{kind}-from{HHMM}" under
+        # the latest end at or before it, which skips every day whose end is at or before that time.
+        self.ends: List[int] = sorted({e for e in (self._day_end(inp.start + timedelta(days=k))
+                                                   for k in range((inp.end - inp.start).days + 1)) if e})
+        self.night_route = str(inp.config.get("night_pilot_route_id") or NIGHT_ROUTE_ID)
 
     def _day_start(self, d: date) -> Optional[int]:
         try:
             return self.inp.day_start(d) if self.inp.day_start else None
         except Exception:
             return None
+
+    def _day_end(self, d: date) -> Optional[int]:
+        try:
+            return self.inp.day_end(d) if self.inp.day_end else None
+        except Exception:
+            return None
+
+    def _night_runs(self, d: date) -> bool:
+        try:
+            return bool(self.inp.night_pilot_runs(d)) if self.inp.night_pilot_runs else True
+        except Exception:
+            return True
 
     # -- route choice -------------------------------------------------------
 
@@ -557,6 +583,8 @@ class _Feed:
         special = group.get("service")
         if special in (RECESS_LEVEL, EXAM_LEVEL):
             kind = special
+        elif {self.route_of.get(str(r)) for r in block.get("route_ids") or []} == {self.night_route}:
+            kind = NIGHT_KIND
         else:
             kind = "full" if block.get("has_recess") or block.get("has_exam") else "daily"
         self._exam_group = kind == EXAM_LEVEL
@@ -614,9 +642,10 @@ class _Feed:
                 piece_sched = (sched - (t - depart_s)) if last and sched else runs[k] * scale
                 n += 1
                 cutoff = next((c for c in self.cutoffs if t < c), None)
-                trip_service = (self._service(f"{kind}-before{cutoff // 3600:02d}{cutoff % 3600 // 60:02d}",
-                                              group.get("weekdays") or [])
-                                if cutoff is not None else service_id)
+                end = next((e for e in reversed(self.ends) if e <= t), None)
+                cut = (f"-before{cutoff // 3600:02d}{cutoff % 3600 // 60:02d}" if cutoff is not None else "") + \
+                      (f"-from{end // 3600:02d}{end % 3600 // 60:02d}" if end is not None else "")
+                trip_service = self._service(f"{kind}{cut}", group.get("weekdays") or []) if cut else service_id
                 self._add_trip(
                     route=route, i=i, j=j, depart_s=t, sched_s=piece_sched, service_id=trip_service,
                     trip_id=f"{label}-{service_id}-{gi}-{n:03d}", block_id=f"{label}-{service_id}",
@@ -660,13 +689,18 @@ class _Feed:
             if level == NONE_LEVEL:
                 continue
             special = level if level in (RECESS_LEVEL, EXAM_LEVEL) else None
-            start = self._day_start(d)
+            start, end = self._day_start(d), self._day_end(d)
+            night = self._night_runs(d)
             for sid, (kind_cut, weekdays) in sorted(self.services.items()):
                 if d.weekday() not in weekdays:
                     continue
-                kind, _, before = kind_cut.partition("-before")
+                kind, before, after = _CUT_RE.match(kind_cut).groups()
                 if before and start is not None and start >= int(before[:2]) * 3600 + int(before[2:]) * 60:
                     continue  # these trips leave before the day's late start
+                if after and end is not None and end <= int(after[:2]) * 3600 + int(after[2:]) * 60:
+                    continue  # these trips leave after the day's early end
+                if kind == NIGHT_KIND and not night:
+                    continue  # the calendar says no Night Pilot tonight
                 # recess / exam trips run only on their own days; "full" (lines with those timetables) only on others
                 if kind in (RECESS_LEVEL, EXAM_LEVEL) and kind != special or kind == "full" and special:
                     continue

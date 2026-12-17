@@ -288,3 +288,35 @@ def test_a_late_start_day_drops_the_trips_before_it():
     assert "exam-before0730_MTWRFS" in running["20261023"]       # Friday: the 05:00 trip runs
     assert "exam-before0730_MTWRFS" not in running["20261024"]   # Saturday: it doesn't
     assert "exam_MTWRFS" in running["20261024"]                  # the 08:00 one does
+
+
+def test_an_early_end_day_drops_the_trips_after_it():
+    # Fri 2026-12-18: "Exam Service Ends at 8:00PM", the exam sheet runs to 22:00 (config/service_overrides.json "end").
+    blocks = {"[09]": {"route_ids": ["10"], "weekday_groups": [{"weekdays": [0, 1, 2, 3, 4], "stops": [
+        [19 * H, "AA"], [19 * H + 600, "BB"], [21 * H, "AA"], [21 * H + 600, "BB"]]}]}}
+    fri = date(2026, 10, 23)
+    inp = _inputs(blocks, days=5)
+    inp.day_end = lambda d: 20 * H if d == fri else None
+    tables, _ = g.build_feed(inp)
+    running = {}
+    for r in tables["calendar_dates.txt"]:
+        running.setdefault(r["date"], set()).add(r["service_id"])
+    late = {t["service_id"] for t in tables["trips.txt"] if t["trip_id"].endswith("-003")}  # leaves AA at 21:00
+    assert late == {"daily-from2000_MTWRF"}
+    assert "daily-from2000_MTWRF" in running["20261022"]       # Thursday: the 21:00 trip runs
+    assert "daily-from2000_MTWRF" not in running["20261023"]   # Friday: it doesn't
+    assert "daily_MTWRF" in running["20261023"]                # the 19:00 one does
+
+
+def test_night_pilot_follows_the_calendars_night_pilot_column():
+    # Recess and exam Fridays: UVA Transit runs but the calendar says Night Pilot "No Service".
+    cfg = dict(CONFIG, routes=list(CONFIG["routes"]) + [{"route_id": "night-pilot", "name": "Night Pilot", "transloc_ids": ["12"]}])
+    inp = _inputs({"[03]": {"route_ids": ["12"], "weekday_groups": [{"weekdays": [0, 1, 2, 3, 4], "stops": [
+        [22 * H, "AA"], [22 * H + 600, "BB"]]}]}}, days=5)
+    inp.routes_raw = list(inp.routes_raw) + [_route(12, [1, 2, 3, 4], "Night Pilot", 400)]
+    inp.config = cfg
+    tue = date(2026, 10, 20)
+    inp.night_pilot_runs = lambda d: d != tue
+    tables, _ = g.build_feed(inp)
+    days = {r["date"] for r in tables["calendar_dates.txt"] if r["service_id"].startswith("night")}
+    assert "20261019" in days and "20261020" not in days

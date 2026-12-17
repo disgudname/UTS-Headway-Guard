@@ -21295,6 +21295,20 @@ def _service_override_start_s(d: date) -> Optional[int]:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 if m else None
 
 
+def _service_override_end_s(d: date) -> Optional[int]:
+    """config/service_overrides.json "end" (HH:MM): no block-timetable trip leaves at or after it that day."""
+    end = str(_service_override(d).get("end") or "")
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", end)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 if m else None
+
+
+def _gtfs_night_pilot_runs(d: date) -> bool:
+    """The UTS calendar's "Night Pilot" column for the evening of d: False only when it says "No Service"."""
+    sched = getattr(app.state, "service_schedule", None)
+    entry = (sched.day(d) if sched else None) or {}
+    return "no service" not in str((entry.get("services") or {}).get("Night Pilot") or "").lower()
+
+
 def _gtfs_service_level(d: date) -> Optional[str]:
     """The day's level for the GTFS calendar: config/service_overrides.json, then the scraped UTS calendar, then the
     permanent log's entry/default."""
@@ -21360,6 +21374,8 @@ def _gtfs_build_sync() -> Dict[str, Any]:
         config=config,
         service_level=_gtfs_service_level,
         day_start=_service_override_start_s,
+        day_end=_service_override_end_s,
+        night_pilot_runs=_gtfs_night_pilot_runs,
         start=service_day,
         days=int(config.get("days") or 60),
         version=now.strftime("%Y%m%d-%H%M"),
