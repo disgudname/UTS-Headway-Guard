@@ -283,6 +283,37 @@ def fallback_summary(last):
     return "\n".join([head] + lines + why[:3])[:900]
 
 
+# Order of the per-route line; anything else follows alphabetically. Lot shuttles are never scored (game-day only).
+_ROUTE_ORDER = ("Gold Line", "Green Line", "Green Loop", "Orange Line", "Orange Loop", "Silver Line", "Purple Line",
+                "Night Pilot")
+ROUTE_MIN_PREDICTIONS = 50  # fewer than this and the route wasn't really running in the window (a straggler)
+
+
+def route_scores_line(last):
+    """"By route: Gold Line 95%, ..." -- our on-target share per route that ran in the window, pattern variants
+    ("Gold Line — Pre-6PM" / "— Post-6PM/Weekends") pooled by their prediction counts. None if nothing ran."""
+    try:
+        routes = json.loads(last).get("routes") or {}
+    except ValueError:
+        return None
+    pooled = {}
+    for name, r in routes.items():
+        base = name.split(" — ")[0].strip()
+        if "Shuttle" in base or r.get("on_target_pct") is None or not r.get("n"):
+            continue
+        hit, n = pooled.get(base, (0.0, 0))
+        pooled[base] = (hit + r["on_target_pct"] * r["n"], n + r["n"])
+    rank = lambda b: (_ROUTE_ORDER.index(b) if b in _ROUTE_ORDER else len(_ROUTE_ORDER), b)
+    parts = [f"{b} {round(hit / n)}%" for b, (hit, n) in sorted(pooled.items(), key=lambda kv: rank(kv[0]))
+             if n >= ROUTE_MIN_PREDICTIONS]
+    return "By route: " + ", ".join(parts) + "." if parts else None
+
+
+def with_route_scores(msg, last):
+    line = route_scores_line(last)
+    return f"{msg}\n{line}" if line and line not in msg else msg
+
+
 def user_env(name):
     """Read a user env var straight from the registry (long-running scheduler sessions can miss new ones)."""
     try:
@@ -298,7 +329,7 @@ def main():
     last = lines[-1]
     if "--result" in sys.argv:  # --result N: review line N of the results file instead (testing; -1 = the last)
         last = lines[int(sys.argv[sys.argv.index("--result") + 1])]
-    msg = review(last)
+    msg = with_route_scores(review(last), last)
     problem = msg.upper().startswith("PROBLEM")
     if "--dry-run" in sys.argv:
         print(msg)

@@ -47,3 +47,17 @@ def test_well_below_usual_is_heads_up_and_names_the_bus():
                                                   "median_err_s": -656, "stops": ["Maury Ave (Southbound)"]}]}))
     assert msg.startswith("HEADS UP")
     assert "usual 96%" in msg and "17432 Night Pilot" in msg and "10 min after our time at Maury Ave" in msg
+
+
+def test_route_line_pools_variants_and_leaves_out_what_did_not_run():
+    last = _result(routes={
+        "Gold Line — Pre-6PM": {"n": 300, "on_target_pct": 90.0},
+        "Gold Line — Post-6PM/Weekends": {"n": 100, "on_target_pct": 98.0},
+        "Silver Line — Winter Detour": {"n": 500, "on_target_pct": 94.6},
+        "Night Pilot": {"n": 12, "on_target_pct": 0.0},          # a straggler at 22:00: not running yet
+        "Blue Lots Shuttle": {"n": 900, "on_target_pct": 20.0},   # game-day shuttles are never scored
+        "Orange Loop — Post-6PM/Weekends": {"n": 80, "on_target_pct": 91.0},
+    })
+    assert n.route_scores_line(last) == "By route: Gold Line 92%, Orange Loop 91%, Silver Line 95%."
+    assert n.with_route_scores("ALL GOOD", last).endswith("\nBy route: Gold Line 92%, Orange Loop 91%, Silver Line 95%.")
+    assert n.with_route_scores("ALL GOOD", _result()) == "ALL GOOD"

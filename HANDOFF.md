@@ -52,6 +52,9 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-18 · [home] · ETA pushes: per-route line
+- Every ETA push now ends with "By route: Gold Line 95%, Green Line 97%, ..." (`eta_health_notify.route_scores_line`, added in `main` after Claude's text or the fallback, so it is always there). Only routes that ran in the window: under 50 scored predictions (`ROUTE_MIN_PREDICTIONS`) is left out; pattern variants pooled by prediction count; lot shuttles never shown; fixed order Gold, Green Line, Green Loop, Orange Line, Orange Loop, Silver, Purple, Night Pilot (user, 12-18).
+
 ### 2026-12-17 · [home] · GTFS through the break: Night Pilot follows its own calendar column; 12-18 ends 20:00
 - The UTS calendar now runs to 2027-01-29, so /gtfs.zip does too: 12-21..23 and 01-04..15 Recess, 12-24 + 12-28..31 Health Commuter (Purple only), 01-19 on Full Service + "Weekend Service" Sat/Sun.
 - Bug fixed: Night Pilot ([03]/[04], GTFS route `night-pilot`) was published on every weekday its sheet lists, including 12-18 and all recess days, where the calendar's "Night Pilot" column says No Service. Its blocks are now kind `night` and run only when that column isn't "No Service" (`Inputs.night_pilot_runs`, app `_gtfs_night_pilot_runs`).
