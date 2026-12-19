@@ -61,3 +61,10 @@ def test_route_line_pools_variants_and_leaves_out_what_did_not_run():
     assert n.route_scores_line(last) == "By route: Gold Line 92%, Orange Loop 91%, Silver Line 95%."
     assert n.with_route_scores("ALL GOOD", last).endswith("\nBy route: Gold Line 92%, Orange Loop 91%, Silver Line 95%.")
     assert n.with_route_scores("ALL GOOD", _result()) == "ALL GOOD"
+
+
+def test_windows_with_no_buses_send_nothing_but_failures_still_do():
+    assert n.no_service(json.dumps({"inconclusive": "no scoreable predictions (buses not running, or log too short)"}))
+    assert n.no_service(json.dumps({"inconclusive": "only 12 scoreable predictions -- too little data to trust"}))
+    assert not n.no_service(json.dumps({"error": "boom", "inconclusive": "x"}))
+    assert not n.no_service(_result())

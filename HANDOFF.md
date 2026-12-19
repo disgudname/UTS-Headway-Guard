@@ -52,6 +52,9 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-19 · [home] · ETA pushes: none for windows with no buses
+- `eta_health_notify.no_service`: a run marked `inconclusive` (no scoreable predictions, or too few to trust) sends NO push (user, 12-19: recess, weekends, after service ends). Results are still logged. A failed check (`error`) still pushes; TransLoc outages have their own app.py ntfy alert.
+
 ### 2026-12-18 · [home] · ETA pushes: per-route line
 - Every ETA push now ends with "By route: Gold Line 95%, Green Line 97%, ..." (`eta_health_notify.route_scores_line`, added in `main` after Claude's text or the fallback, so it is always there). Only routes that ran in the window: under 50 scored predictions (`ROUTE_MIN_PREDICTIONS`) is left out; pattern variants pooled by prediction count; lot shuttles never shown; fixed order Gold, Green Line, Green Loop, Orange Line, Orange Loop, Silver, Purple, Night Pilot (user, 12-18).
 

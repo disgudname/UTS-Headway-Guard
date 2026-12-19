@@ -309,6 +309,16 @@ def route_scores_line(last):
     return "By route: " + ", ".join(parts) + "." if parts else None
 
 
+def no_service(last):
+    """True when the run had no buses to score (no service, service over, or a stray bus or two): nothing to push
+    (user, 2026-12-19). A failed check (error) still pushes; TransLoc outages have their own ntfy alert in app.py."""
+    try:
+        d = json.loads(last)
+    except ValueError:
+        return False
+    return bool(d.get("inconclusive")) and not d.get("error")
+
+
 def with_route_scores(msg, last):
     line = route_scores_line(last)
     return f"{msg}\n{line}" if line and line not in msg else msg
@@ -329,6 +339,9 @@ def main():
     last = lines[-1]
     if "--result" in sys.argv:  # --result N: review line N of the results file instead (testing; -1 = the last)
         last = lines[int(sys.argv[sys.argv.index("--result") + 1])]
+    if no_service(last):
+        print("no buses to score in this window; not sending")
+        return 0
     msg = with_route_scores(review(last), last)
     problem = msg.upper().startswith("PROBLEM")
     if "--dry-run" in sys.argv:
