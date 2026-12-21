@@ -303,12 +303,31 @@ _WEEKEND = (5, 6)
 # a regular day never reads them. With no service-class function set, every day is regular.
 RECESS_PREFIX = "recess:"
 # 2: recess history keeps its own last LOOKBACK_DAYS recess-like days, reaching back past the regular window
-SERVICE_SPLIT_VERSION = 2  # recorded in the caches; one built before the split is rebuilt at once
+SERVICE_SPLIT_VERSION = 3  # recorded in the caches; one built before the split is rebuilt at once
 # How far back the rebuild may look for recess-like days (the raw headway logs on prod go back a year+).
 RECESS_MAX_SCAN_DAYS = 730
 # Events before this local hour belong to the service day before (Night Pilot runs to 02:00).
 SERVICE_DAY_START_HOUR = 4
 _service_class_fn: Optional[Callable[[date], Optional[str]]] = None
+
+
+_service_level_fn: Optional[Callable[[date], Optional[str]]] = None
+
+
+def set_service_level_fn(fn: Optional[Callable[[date], Optional[str]]]) -> None:
+    """date -> service level ("recess", "summer", "health"...). Each recess-like level keeps its own quota of days
+    in the history, so a long summer cannot crowd out the short winter and spring breaks."""
+    global _service_level_fn
+    _service_level_fn = fn
+
+
+def _recess_level(d: date) -> str:
+    if _service_level_fn is None:
+        return "recess"
+    try:
+        return _service_level_fn(d) or "recess"
+    except Exception:
+        return "recess"
 
 
 def set_service_class_fn(fn: Optional[Callable[[date], Optional[str]]]) -> None:
@@ -355,17 +374,23 @@ def _history_windows(now: datetime, lookback_days: int) -> List[Tuple[datetime, 
     if _service_class_fn is None:
         return windows
     first_day = start.astimezone(NY_TZ).date()
-    have = sum(1 for k in range((end_local.date() - first_day).days + 1)
-               if _is_recess_day(first_day + timedelta(days=k)))
+    have: Dict[str, int] = {}
+    for k in range((end_local.date() - first_day).days + 1):
+        day = first_day + timedelta(days=k)
+        if _is_recess_day(day):
+            lvl = _recess_level(day)
+            have[lvl] = have.get(lvl, 0) + 1
     older: List[Tuple[datetime, datetime]] = []
     d = first_day - timedelta(days=1)
-    while have < lookback_days and (end_local.date() - d).days <= RECESS_MAX_SCAN_DAYS:
+    while (end_local.date() - d).days <= RECESS_MAX_SCAN_DAYS:
         if _is_recess_day(d):
-            w_start = datetime(d.year, d.month, d.day, SERVICE_DAY_START_HOUR, tzinfo=NY_TZ)
-            w_end = min(w_start + timedelta(days=1, microseconds=-1), start)
-            if w_start < w_end:
-                older.append((w_start, w_end))
-                have += 1
+            lvl = _recess_level(d)
+            if have.get(lvl, 0) < lookback_days:
+                w_start = datetime(d.year, d.month, d.day, SERVICE_DAY_START_HOUR, tzinfo=NY_TZ)
+                w_end = min(w_start + timedelta(days=1, microseconds=-1), start)
+                if w_start < w_end:
+                    older.append((w_start, w_end))
+                    have[lvl] = have.get(lvl, 0) + 1
         d -= timedelta(days=1)
     return sorted(older) + windows
 

@@ -683,3 +683,26 @@ def test_recess_history_stops_at_its_own_quota(monkeypatch):
     extra = [w for w in windows if w[0] < now - timedelta(days=3)]
     assert [w[0].date() for w in extra] == [older[1], older[0]]
     assert extra[0][0].hour == tph.SERVICE_DAY_START_HOUR
+
+
+def test_each_recess_like_level_keeps_its_own_quota(monkeypatch):
+    # A long summer must not crowd out an older winter recess: each level fills its own 2-day quota.
+    now = _wed_5pm(0)
+    summer = [(now - timedelta(days=d)).date() for d in (5, 6, 7, 8)]
+    winter = [(now - timedelta(days=d)).date() for d in (20, 21, 22)]
+    monkeypatch.setattr(tph, "_service_class_fn", _recess_on(*summer, *winter))
+    monkeypatch.setattr(tph, "_service_level_fn", lambda d: "summer" if d in summer else "recess")
+    windows = tph._history_windows(now, 2)
+    extra = sorted(w[0].date() for w in windows if w[0] < now - timedelta(days=2))
+    assert extra == sorted([summer[0], summer[1], winter[0], winter[1]])
+
+
+def test_winter_2025_26_levels():
+    from datetime import date
+    import service_levels as sl
+    assert sl.default_level(date(2025, 12, 22)) == sl.RECESS
+    assert sl.default_level(date(2026, 1, 11)) == sl.RECESS
+    assert sl.default_level(date(2025, 12, 26)) == sl.HEALTH
+    assert sl.default_level(date(2025, 12, 25)) == sl.NONE
+    assert sl.default_level(date(2025, 12, 15)) == sl.EXAM
+    assert sl.default_level(date(2026, 1, 12)) is None

@@ -26,7 +26,19 @@ RECESS_LIKE = (RECESS, SUMMER, HEALTH)
 # For dates with no logged entry (user, 2026-10-05): exam service ran 2026-04-29 through 2026-05-08, summer service
 # 2026-05-11 through 2026-08-19, and every day since 2026-08-20 has been Full Service apart from the breaks the
 # calendar logged. Other earlier dates are unknown.
+# Winter 2025-26 from the UTS "End of Semester Reminders" email (user, 2026-12-21). Red and Blue ran on the Health
+# Commuter days, the lines Purple replaced.
 KNOWN_RANGES = (
+    (date(2025, 12, 10), date(2025, 12, 19), EXAM),
+    (date(2025, 12, 20), date(2025, 12, 21), NONE),
+    (date(2025, 12, 22), date(2025, 12, 23), RECESS),
+    (date(2025, 12, 24), date(2025, 12, 24), HEALTH),
+    (date(2025, 12, 25), date(2025, 12, 25), NONE),
+    (date(2025, 12, 26), date(2025, 12, 26), HEALTH),
+    (date(2025, 12, 27), date(2025, 12, 28), NONE),
+    (date(2025, 12, 29), date(2025, 12, 31), HEALTH),
+    (date(2026, 1, 1), date(2026, 1, 1), NONE),
+    (date(2026, 1, 2), date(2026, 1, 11), RECESS),
     (date(2026, 4, 29), date(2026, 5, 8), EXAM),
     (date(2026, 5, 11), date(2026, 8, 19), SUMMER),
 )

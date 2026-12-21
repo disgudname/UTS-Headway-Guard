@@ -7644,7 +7644,13 @@ async def startup():
         level = service_levels.level_from_calendar((entry.get("services") or {}).get("UVA Transit"))
         return service_levels.history_class(level or service_level_log.level(d))
 
+    def _uts_level(d):
+        entry = service_schedule.day(d) or {}
+        level = service_levels.level_from_calendar((entry.get("services") or {}).get("UVA Transit"))
+        return level or service_level_log.level(d)
+
     trip_planner_history.set_service_class_fn(_uts_history_class)
+    trip_planner_history.set_service_level_fn(_uts_level)
 
 # ---------------------------
 # REST: Routes
