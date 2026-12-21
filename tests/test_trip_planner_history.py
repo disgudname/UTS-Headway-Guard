@@ -656,3 +656,30 @@ def test_recess_dwell_falls_back_to_the_regular_dwell():
     recess = tph.DwellModel(buckets, prefix=tph.RECESS_PREFIX, fallback=tph.DwellModel(buckets))
     assert recess.lookup("67", "901", when) == 240.0
     assert recess.lookup("67", "902", when) == 420.0
+
+
+def test_recess_history_reaches_back_past_the_window_to_older_breaks(monkeypatch):
+    # A recess Wednesday 10 weeks ago (outside the 60-day window) still feeds the recess history; a regular
+    # Wednesday just as old does not; the window's own days are read as always.
+    old_break = _wed_5pm(10)
+    monkeypatch.setattr(tph, "_service_class_fn", _recess_on(old_break.date()))
+    events = []
+    for t, hop_s in ((old_break, 200), (_wed_5pm(11), 400), (_wed_5pm(1), 300)):
+        events += [_event(t, "67", "901", "B1"), _event(t + timedelta(seconds=hop_s), "67", "902", "B1")]
+    now = _wed_5pm(0)
+    key = tph._bucket_key("67", "901", "902", 2, 17)
+    hop = tph.build_hop_time_samples(FakeStorage(events), now=now, shared=False)
+    assert hop[tph.RECESS_PREFIX + key] == [200]
+    assert hop[key] == [300]
+
+
+def test_recess_history_stops_at_its_own_quota(monkeypatch):
+    # A 3-day lookback keeps 3 recess days: one is inside the window, so only the two newest older ones are added.
+    now = _wed_5pm(0)
+    inside = (now - timedelta(days=1)).date()
+    older = [(now - timedelta(days=d)).date() for d in (5, 9, 12)]
+    monkeypatch.setattr(tph, "_service_class_fn", _recess_on(inside, *older))
+    windows = tph._history_windows(now, 3)
+    extra = [w for w in windows if w[0] < now - timedelta(days=3)]
+    assert [w[0].date() for w in extra] == [older[1], older[0]]
+    assert extra[0][0].hour == tph.SERVICE_DAY_START_HOUR

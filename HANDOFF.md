@@ -52,6 +52,10 @@ Checked against the entries below on 2026-10-06. Everything not listed here is b
 - **Branch `claude/late-dwell`:** unmerged prototype (see §3). Keep or delete is the user's call.
 - **Orange weekday holds after the block fix (v2114, 10-19):** the first weekday health runs should show Orange no worse; the old data held a few-min-late daytime bus ~5 min for a 2023 slot (late side). Read Orange in Tue 10-20's runs.
 
+### 2026-12-21 · [home] · Recess history keeps its own 60 days (reaches back past the 60-day window)
+- First winter-recess day (12-21): buses beat our ETAs everywhere (24-34% of predictions >2 min early, Silver too, close-in fine). Holds were kept; the cause was that the only `recess:` buckets were a few Purple ones. Fall break (10-05/06) had aged out of the 60-day `LOOKBACK_DAYS`, so Gold/Green/Orange/Silver ran on class-day (exam/full) travel times on an empty campus.
+- Fix (`trip_planner_history._history_windows`, user's design): the rebuild reads the last 60 calendar days as before, PLUS older recess-like service days (04:00-04:00) until the history holds 60 of them, back at most `RECESS_MAX_SCAN_DAYS` (730). Raw `/data/headway/*.csv` go back to 2025-12-11. So recess now draws on fall break + the end of summer 2026, and accumulates breaks over time. Regular history unchanged. `SERVICE_SPLIT_VERSION` 2 forces a rebuild at once. Last winter (Dec 2025-Jan 2026) and spring break 2026 are NOT in the service-level log (it starts in Oct), so they count as regular; add `KNOWN_RANGES` in `service_levels.py` if the user gives their dates.
+
 ### 2026-12-19 · [home] · ETA pushes: none for windows with no buses
 - `eta_health_notify.no_service`: a run marked `inconclusive` (no scoreable predictions, or too few to trust) sends NO push (user, 12-19: recess, weekends, after service ends). Results are still logged. A failed check (`error`) still pushes; TransLoc outages have their own app.py ntfy alert.
 

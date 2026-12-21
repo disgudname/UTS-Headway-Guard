@@ -302,7 +302,10 @@ _WEEKEND = (5, 6)
 # recess day the recess buckets are read first and the regular ones are the fallback (load_model);
 # a regular day never reads them. With no service-class function set, every day is regular.
 RECESS_PREFIX = "recess:"
-SERVICE_SPLIT_VERSION = 1  # recorded in the caches; one built before the split is rebuilt at once
+# 2: recess history keeps its own last LOOKBACK_DAYS recess-like days, reaching back past the regular window
+SERVICE_SPLIT_VERSION = 2  # recorded in the caches; one built before the split is rebuilt at once
+# How far back the rebuild may look for recess-like days (the raw headway logs on prod go back a year+).
+RECESS_MAX_SCAN_DAYS = 730
 # Events before this local hour belong to the service day before (Night Pilot runs to 02:00).
 SERVICE_DAY_START_HOUR = 4
 _service_class_fn: Optional[Callable[[date], Optional[str]]] = None
@@ -323,6 +326,48 @@ def _service_prefix(local_dt: datetime) -> str:
         return RECESS_PREFIX if _service_class_fn(service_day) == "recess" else ""
     except Exception:
         return ""
+
+
+def _is_recess_day(d: date) -> bool:
+    if _service_class_fn is None:
+        return False
+    try:
+        return _service_class_fn(d) == "recess"
+    except Exception:
+        return False
+
+
+def _history_windows(now: datetime, lookback_days: int) -> List[Tuple[datetime, datetime]]:
+    """The (start, end) windows of headway events a rebuild reads, oldest first: every NY day of the last
+    `lookback_days` (as always), plus older recess-like service days until the history holds `lookback_days` of
+    them (user, 2026-12-21: each kind of service keeps its own last 60 days). Recess breaks are short and more than
+    60 days apart, so a calendar window alone forgot every break before the next one began, and each break's first
+    day ran on class-day travel times. An older recess day is read 04:00 to 04:00 (its whole service day, Night
+    Pilot's after-midnight trips included) and never overlaps the calendar window."""
+    start = now - timedelta(days=lookback_days)
+    windows: List[Tuple[datetime, datetime]] = []
+    day_cursor = start.astimezone(NY_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    end_local = now.astimezone(NY_TZ)
+    while day_cursor <= end_local:
+        day_end = day_cursor + timedelta(days=1, microseconds=-1)
+        windows.append((max(day_cursor, start), min(day_end, now)))
+        day_cursor += timedelta(days=1)
+    if _service_class_fn is None:
+        return windows
+    first_day = start.astimezone(NY_TZ).date()
+    have = sum(1 for k in range((end_local.date() - first_day).days + 1)
+               if _is_recess_day(first_day + timedelta(days=k)))
+    older: List[Tuple[datetime, datetime]] = []
+    d = first_day - timedelta(days=1)
+    while have < lookback_days and (end_local.date() - d).days <= RECESS_MAX_SCAN_DAYS:
+        if _is_recess_day(d):
+            w_start = datetime(d.year, d.month, d.day, SERVICE_DAY_START_HOUR, tzinfo=NY_TZ)
+            w_end = min(w_start + timedelta(days=1, microseconds=-1), start)
+            if w_start < w_end:
+                older.append((w_start, w_end))
+                have += 1
+        d -= timedelta(days=1)
+    return sorted(older) + windows
 
 
 def _bucket_key(route_id: str, from_stop_id: str, to_stop_id: str, weekday: int, hour: int) -> str:
@@ -373,12 +418,8 @@ def build_hop_time_samples(
     # confirmed live, a full-archive rebuild (~2.6M events across 9+ months)
     # OOM-killed the app's small production machine when loaded in one shot via a
     # single query_events() call.
-    day_cursor = start.astimezone(NY_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-    end_local = now.astimezone(NY_TZ)
-    while day_cursor <= end_local:
-        day_end = day_cursor + timedelta(days=1, microseconds=-1)
-        day_events = storage.query_events(max(day_cursor, start), min(day_end, now))
-        day_cursor += timedelta(days=1)
+    for w_start, w_end in _history_windows(now, lookback_days):
+        day_events = storage.query_events(w_start, w_end)
 
         runs: Dict[Tuple[str, str], List] = defaultdict(list)  # (block or vehicle, local_date) -> [events]
         for ev in day_events:
@@ -503,12 +544,8 @@ def build_drive_and_dwell_samples(
     drive: Dict[str, List[float]] = defaultdict(list)
     dwell: Dict[str, List[float]] = defaultdict(list)
 
-    day_cursor = start.astimezone(NY_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-    end_local = now.astimezone(NY_TZ)
-    while day_cursor <= end_local:
-        day_end = day_cursor + timedelta(days=1, microseconds=-1)
-        day_events = storage.query_events(max(day_cursor, start), min(day_end, now))
-        day_cursor += timedelta(days=1)
+    for w_start, w_end in _history_windows(now, lookback_days):
+        day_events = storage.query_events(w_start, w_end)
 
         runs: Dict[Tuple[str, str], List] = defaultdict(list)
         for ev in day_events:
