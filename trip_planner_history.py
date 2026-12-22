@@ -303,7 +303,7 @@ _WEEKEND = (5, 6)
 # a regular day never reads them. With no service-class function set, every day is regular.
 RECESS_PREFIX = "recess:"
 # 2: recess history keeps its own last LOOKBACK_DAYS recess-like days, reaching back past the regular window
-SERVICE_SPLIT_VERSION = 3  # recorded in the caches; one built before the split is rebuilt at once
+SERVICE_SPLIT_VERSION = 4  # recorded in the caches; one built before the split is rebuilt at once
 # How far back the rebuild may look for recess-like days (the raw headway logs on prod go back a year+).
 RECESS_MAX_SCAN_DAYS = 730
 # Events before this local hour belong to the service day before (Night Pilot runs to 02:00).

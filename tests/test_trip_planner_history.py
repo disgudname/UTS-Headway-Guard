@@ -706,3 +706,7 @@ def test_winter_2025_26_levels():
     assert sl.default_level(date(2025, 12, 25)) == sl.NONE
     assert sl.default_level(date(2025, 12, 15)) == sl.EXAM
     assert sl.default_level(date(2026, 1, 12)) is None
+    assert sl.default_level(date(2026, 3, 1)) == sl.NONE
+    assert sl.default_level(date(2026, 3, 2)) == sl.RECESS
+    assert sl.default_level(date(2026, 3, 6)) == sl.RECESS
+    assert sl.default_level(date(2026, 3, 9)) is None

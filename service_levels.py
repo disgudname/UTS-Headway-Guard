@@ -39,6 +39,10 @@ KNOWN_RANGES = (
     (date(2025, 12, 29), date(2025, 12, 31), HEALTH),
     (date(2026, 1, 1), date(2026, 1, 1), NONE),
     (date(2026, 1, 2), date(2026, 1, 11), RECESS),
+    # Spring recess 2026 (UTS email, user 2026-12-22): no route service either weekend, reduced service Mon-Fri.
+    (date(2026, 2, 28), date(2026, 3, 1), NONE),
+    (date(2026, 3, 2), date(2026, 3, 6), RECESS),
+    (date(2026, 3, 7), date(2026, 3, 8), NONE),
     (date(2026, 4, 29), date(2026, 5, 8), EXAM),
     (date(2026, 5, 11), date(2026, 8, 19), SUMMER),
 )
