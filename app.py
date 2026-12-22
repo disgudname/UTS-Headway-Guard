@@ -16052,6 +16052,45 @@ async def gtfs_usage_page():
     return HTMLResponse(GTFS_USAGE_HTML)
 
 
+_UVA_RIDE_POINTS: Dict[str, Any] = {"at": 0.0, "points": None}
+
+
+@app.get("/v1/uva-ride/points")
+async def uva_ride_points_api():
+    """UVA Ride's pick-up/drop-off points from Spare, with when each can be used (see uva_ride_points.py). Public;
+    refreshed hourly, the last good list kept if Spare fails. Read by the UVA Transit MCP server."""
+    import uva_ride_points
+    now = time.time()
+    if _UVA_RIDE_POINTS["points"] is None or now - _UVA_RIDE_POINTS["at"] > 3600:
+        client = _get_spare_client()
+        try:
+            if client is None:
+                raise RuntimeError("no Spare client")
+
+            async def every(path: str) -> List[Dict[str, Any]]:
+                out, skip = [], 0
+                while True:
+                    page = (await client.get(path, limit=100, skip=skip)).get("data") or []
+                    out += page
+                    if len(page) < 100:
+                        return out
+                    skip += 100
+
+            pts = uva_ride_points.build(await every("services"), await every("zones"), await every("stops"))
+            if pts:
+                _UVA_RIDE_POINTS.update(at=now, points=pts)
+        except Exception as exc:
+            print(f"[uva-ride] points refresh failed: {type(exc).__name__}: {exc}")
+            if _UVA_RIDE_POINTS["points"] is None:
+                raise HTTPException(status_code=502, detail="UVA Ride points unavailable")
+    return {"points": _UVA_RIDE_POINTS["points"],
+            "updated_at": datetime.fromtimestamp(_UVA_RIDE_POINTS["at"], timezone.utc).isoformat(),
+            "kinds": {"hub": "usable any time",
+                      "restricted": "inside Night Pilot's area: while Night Pilot runs (10 PM-2 AM on semester nights) "
+                                    "only its '(pre-2am)' version works, and only paired with a hub",
+                      "night_off": "inside Night Pilot's area: not available while Night Pilot runs (use Night Pilot)"}}
+
+
 @app.get("/v1/gtfs/usage")
 async def gtfs_usage_data(days: int = Query(30, ge=1, le=gtfs_usage.KEEP_DAYS)):
     """Use of the public GTFS feeds per day, newest first (gtfs_usage.py); the data behind /gtfs-usage."""
