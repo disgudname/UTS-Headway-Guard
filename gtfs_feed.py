@@ -335,10 +335,13 @@ class _Feed:
         self.evening = {str(v.get("to")) for v in (inp.evening_pairs or {}).values() if v.get("to")}
         # "_seen" (app.py _gtfs_routes): the last day TransLoc listed the route. A route gone for over a week (Silver
         # 58 while its winter detour 81 runs, 2026-12) loses ties to one TransLoc lists now, so the feed follows the
-        # detour and goes back by itself when it ends. Routes with no "_seen" (tests, old stores) count as current.
+        # detour and goes back by itself when it ends. Once any route carries "_seen", one without it was last listed
+        # before the stamp existed, so it is stale too; with none stamped (tests) every route counts as current.
         stale_before = (inp.start - timedelta(days=STALE_ROUTE_DAYS)).isoformat()
-        self.stale_routes = {str(r.get("RouteID")) for r in inp.routes_raw
-                             if isinstance(r, dict) and r.get("_seen") and str(r["_seen"]) < stale_before}
+        raw = [r for r in inp.routes_raw if isinstance(r, dict)]
+        stamped = any(r.get("_seen") for r in raw)
+        self.stale_routes = {str(r.get("RouteID")) for r in raw
+                             if stamped and str(r.get("_seen") or "") < stale_before}
         self.trips: List[Dict[str, Any]] = []
         self.trip_index: Dict[str, "IndexedTrip"] = {}
         self.stop_times: List[Dict[str, Any]] = []

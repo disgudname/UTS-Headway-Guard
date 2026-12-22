@@ -352,6 +352,11 @@ def test_a_route_transloc_stopped_listing_loses_ties_to_a_current_one():
                       for r in inp.routes_raw]
     tables, _ = g.build_feed(inp)
     assert {t["shape_id"].split("-")[1] for t in tables["trips.txt"]} == {"11"}
+    # A route stored before the stamp existed (no "_seen") is stale once others are stamped.
+    inp.routes_raw = [{k: v for k, v in r.items() if k != "_seen"} if str(r.get("RouteID")) == "10" else r
+                      for r in inp.routes_raw]
+    tables, _ = g.build_feed(inp)
+    assert {t["shape_id"].split("-")[1] for t in tables["trips.txt"]} == {"11"}
     inp.routes_raw = [{k: v for k, v in r.items() if k != "_seen"} for r in inp.routes_raw]
     tables, _ = g.build_feed(inp)
     assert {t["shape_id"].split("-")[1] for t in tables["trips.txt"]} == {"10"}
