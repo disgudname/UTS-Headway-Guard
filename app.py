@@ -21607,8 +21607,8 @@ GTFS_USAGE_PUSH_HOUR = int(os.getenv("GTFS_USAGE_PUSH_HOUR", "9"))
 
 
 async def _gtfs_usage_loop() -> None:
-    """Saves the feed-use counts every minute, and once a day (after GTFS_USAGE_PUSH_HOUR) pushes on NTFY_TOPIC if
-    yesterday's use of a feed jumped well above its usual (gtfs_usage.jump_report)."""
+    """Saves the feed-use counts every minute, and once a day (after GTFS_USAGE_PUSH_HOUR) pushes yesterday's use of
+    each feed on NTFY_TOPIC, flagging any feed well above its usual (gtfs_usage.daily_report)."""
     while True:
         await asyncio.sleep(60)
         try:
@@ -21619,10 +21619,11 @@ async def _gtfs_usage_loop() -> None:
             if now.hour >= GTFS_USAGE_PUSH_HOUR and _gtfs_usage.pushed_for != yesterday.isoformat():
                 _gtfs_usage.pushed_for = yesterday.isoformat()
                 _gtfs_usage.save(now.date())
-                lines = gtfs_usage.jump_report(_gtfs_usage.days, yesterday)
-                if lines:
-                    await send_ntfy("\n".join(lines), title=f"GTFS feed traffic up ({yesterday:%a %m-%d})",
-                                    tags="chart_with_upwards_trend")
+                jumped = bool(gtfs_usage.jump_report(_gtfs_usage.days, yesterday))
+                await send_ntfy(gtfs_usage.daily_report(_gtfs_usage.days, yesterday),
+                                title=f"GTFS feed use {yesterday:%a %m-%d}" + (": traffic UP" if jumped else ""),
+                                tags="chart_with_upwards_trend" if jumped else "bar_chart",
+                                priority="high" if jumped else "low")
         except Exception as exc:
             print(f"[gtfs-usage] {exc!r}")
 

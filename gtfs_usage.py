@@ -128,3 +128,25 @@ def jump_report(days: Dict[str, Dict[str, Any]], day: date) -> List[str]:
             lines.append(f"{feed}: {req:,} requests from {cli} clients (usual {int(usual_req):,} from "
                          f"{int(usual_cli)}). Top: {agents}")
     return lines
+
+
+def daily_report(days: Dict[str, Dict[str, Any]], day: date) -> str:
+    """The daily push (user, 2026-12-22: every day, odd or not): each feed's requests and clients, the top programs
+    across all feeds, then any jump_report lines."""
+    row = days.get(day.isoformat()) or {}
+    if not any((row.get(f) or {}).get("requests") for f in FEEDS):
+        lines = ["No requests to any feed."]
+    else:
+        lines = [f"{f}: {(row.get(f) or {}).get('requests', 0):,} requests, {(row.get(f) or {}).get('clients', 0)} clients"
+                 for f in FEEDS]
+        agents: Dict[str, int] = {}
+        for f in FEEDS:
+            for a, n in ((row.get(f) or {}).get("agents") or {}).items():
+                agents[a] = agents.get(a, 0) + n
+        top = sorted(agents.items(), key=lambda kv: -kv[1])[:5]
+        lines.append("Top programs: " + ", ".join(f"{a} {n:,}" for a, n in top))
+    jumps = jump_report(days, day)
+    if jumps:
+        lines.append("WELL ABOVE USUAL:")
+        lines.extend(jumps)
+    return "\n".join(lines)

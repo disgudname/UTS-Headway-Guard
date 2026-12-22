@@ -45,3 +45,15 @@ def test_no_report_without_a_week_of_history():
     days, day = _history(5, 10, 1)
     days[day.isoformat()] = {"trip-updates": {"requests": 50000, "clients": 90}}
     assert u.jump_report(days, day) == []
+
+
+def test_daily_report_every_day():
+    days, day = _history(10, 500, 3)
+    assert u.daily_report({}, day) == "No requests to any feed."
+    days[day.isoformat()] = {"trip-updates": {"requests": 600, "clients": 3, "agents": {"Transit/5": 600}},
+                             "gtfs.zip": {"requests": 2, "clients": 2, "agents": {"Transit/5": 2}}}
+    text = u.daily_report(days, day)
+    assert "trip-updates: 600 requests, 3 clients" in text and "gtfs.zip: 2 requests" in text
+    assert "Top programs: Transit/5 602" in text and "ABOVE USUAL" not in text
+    days[day.isoformat()]["trip-updates"]["requests"] = 5000
+    assert "WELL ABOVE USUAL" in u.daily_report(days, day)
