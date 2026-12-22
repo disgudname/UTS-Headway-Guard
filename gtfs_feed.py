@@ -321,8 +321,8 @@ class _Feed:
         self.warnings: List[str] = []
         self.routes = parse_routes(inp.routes_raw)
         self.route_of: Dict[str, str] = {}  # transloc id -> gtfs route id
-        # config "exam_transloc_ids": a line's TransLoc routes that run only in exam week (Green Line 66, 2026-12).
-        # Exam-sheet trips use them where they serve the leg; every other trip never does.
+        # config "exam_transloc_ids": a line's TransLoc routes that run only in exam and recess weeks (Green Line 66).
+        # Exam- and recess-sheet trips use them where they serve the leg; every other trip never does.
         self.exam_routes: set = set()
         self._exam_group = False  # set while add_block_group builds an exam sheet's trips
         for r in inp.config.get("routes", []):
@@ -587,7 +587,8 @@ class _Feed:
             kind = NIGHT_KIND
         else:
             kind = "full" if block.get("has_recess") or block.get("has_exam") else "daily"
-        self._exam_group = kind == EXAM_LEVEL
+        # Recess runs the McCormick routing too (UTS, 2025-12 email; Green Line buses on TransLoc 66 on 2026-12-22).
+        self._exam_group = kind in (EXAM_LEVEL, RECESS_LEVEL)
         service_id = self._service(kind, group.get("weekdays") or [])
         label = block_id.strip("[]")
         entries: List[Tuple[int, str]] = []

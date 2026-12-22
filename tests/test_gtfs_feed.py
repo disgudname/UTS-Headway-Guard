@@ -270,6 +270,23 @@ def test_exam_trips_run_on_the_exam_only_route_and_regular_trips_never_do():
     assert shape_of["full"].startswith("gold-10-")   # the regular sheet never is
 
 
+def test_recess_trips_also_run_on_the_exam_only_route():
+    config = {**CONFIG, "routes": [{"route_id": "gold", "name": "Gold Line", "transloc_ids": ["10", "11"],
+                                    "exam_transloc_ids": ["12"]}, CONFIG["routes"][1]]}
+    timestops = {**TIMESTOPS, "AA": {"10": "100", "12": "400"}, "BB": {"10": "102", "11": "202", "12": "402"}}
+    blocks = {"[09]": {"route_ids": ["10", "11", "12"], "has_recess": True, "weekday_groups": [
+        {"weekdays": [0, 1, 2, 3, 4], "stops": [[7 * H, "AA"], [7 * H + 600, "BB"]]},
+        {"weekdays": [0, 1, 2, 3, 4], "service": "recess", "stops": [[8 * H, "AA"], [8 * H + 600, "BB"]]},
+    ]}}
+    inp = _inputs(blocks, level=lambda d: "recess" if d == date(2026, 10, 21) else "full")
+    inp.config, inp.timestops = config, timestops
+    inp.routes_raw = inp.routes_raw + [_route(12, [1, 2, 3, 4], first_rsid=400)]
+    tables, _ = g.build_feed(inp)
+    shape_of = {t["service_id"].split("_")[0]: t["shape_id"] for t in tables["trips.txt"]}
+    assert shape_of["recess"].startswith("gold-12-")
+    assert shape_of["full"].startswith("gold-10-")
+
+
 def test_a_late_start_day_drops_the_trips_before_it():
     # Sat 2026-10-24 runs the exam sheet, but only from 07:30 (config/service_overrides.json).
     blocks = {"[09]": {"route_ids": ["10"], "has_recess": True, "has_exam": True, "weekday_groups": [
