@@ -2565,6 +2565,7 @@ ETA_TICKER_HTML = _load_html("eta_ticker.html")
 SITEMAP_HTML = _load_html("sitemap.html")
 FEEDS_HTML = _load_html("feeds.html")
 GTFS_HTML = _load_html("gtfs.html")
+GTFS_USAGE_HTML = _load_html("gtfs-usage.html")
 FEED_CODES_HTML = _load_html("feed-codes.html")
 ONBOARD_ANNOUNCE_HTML = _load_html("onboard-announce.html")
 ROUTE_DESTINATIONS_HTML = _load_html("route-destinations.html")
@@ -16044,6 +16045,18 @@ async def feeds_info_page():
 @app.get("/gtfs")
 async def gtfs_info_page():
     return HTMLResponse(GTFS_HTML)
+
+
+@app.get("/gtfs-usage")
+async def gtfs_usage_page():
+    return HTMLResponse(GTFS_USAGE_HTML)
+
+
+@app.get("/v1/gtfs/usage")
+async def gtfs_usage_data(days: int = Query(30, ge=1, le=gtfs_usage.KEEP_DAYS)):
+    """Use of the public GTFS feeds per day, newest first (gtfs_usage.py); the data behind /gtfs-usage."""
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    return JSONResponse({"days": _gtfs_usage.summary(today, days)}, headers={"Cache-Control": "no-store"})
 
 @app.get("/rss")
 async def rss_redirect():

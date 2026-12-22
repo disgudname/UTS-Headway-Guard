@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GTFS Feed Usage - UVATransit</title>
+  <script defer src="/nav-bar.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1.5rem; color: #1a1a1a; line-height: 1.5; }
+    h1 { color: #232D4B; margin-bottom: 0.25rem; }
+    h2 { color: #232D4B; margin-top: 2rem; border-bottom: 2px solid #232D4B; padding-bottom: 0.25rem; }
+    .lede, .muted { color: #555; }
+    .muted { font-size: 0.9rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 0.5rem; font-size: 0.95rem; }
+    th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: right; }
+    th:first-child, td:first-child, td.agents { text-align: left; }
+    th { background: #232D4B; color: #fff; }
+    tr:nth-child(even) { background: #f8f8f8; }
+    td.zero { color: #aaa; }
+    td.agents { font-size: 0.85rem; color: #333; }
+    .controls { margin: 1rem 0; }
+    select { font-size: 1rem; padding: 0.2rem 0.4rem; }
+    @media (max-width: 700px) { td.agents { display: none; } th.agents { display: none; } body { padding: 0 0.75rem; } }
+  </style>
+</head>
+<body>
+  <h1>GTFS Feed Usage</h1>
+  <p class="lede">How often the public <a href="/gtfs">GTFS and GTFS-Realtime feeds</a> are fetched, per day (Eastern time).
+    Clients are counted by IP address, scrambled with the date before saving, so a client can't be followed from day to day.</p>
+
+  <div class="controls">
+    <label>Show <select id="days">
+      <option value="14">14 days</option><option value="30" selected>30 days</option>
+      <option value="90">90 days</option><option value="400">all</option>
+    </select></label>
+    <span class="muted" id="updated"></span>
+  </div>
+
+  <h2>Requests per day</h2>
+  <p class="muted">Each cell: requests (distinct clients).</p>
+  <table id="table"><thead></thead><tbody></tbody></table>
+
+  <h2>Who's fetching</h2>
+  <p class="muted">Top programs over the days shown, by the name each client sends (its user agent).</p>
+  <table id="agents"><thead><tr><th>Program</th><th>Requests</th></tr></thead><tbody></tbody></table>
+
+  <script>
+    const FEEDS = [["gtfs.zip", "Timetable zip"], ["vehicle-positions", "Positions"],
+                   ["trip-updates", "Trip updates"], ["alerts", "Alerts"]];
+    const fmt = n => (n || 0).toLocaleString();
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+    async function load() {
+      const days = document.getElementById("days").value;
+      const res = await fetch(`/v1/gtfs/usage?days=${days}`, {cache: "no-store"});
+      const data = await res.json();
+      const head = document.querySelector("#table thead");
+      head.innerHTML = "<tr><th>Day</th>" + FEEDS.map(f => `<th>${f[1]}</th>`).join("") +
+        "<th>Total</th><th class='agents'>Top programs</th></tr>";
+      const body = document.querySelector("#table tbody");
+      const totals = {};
+      body.innerHTML = data.days.map(d => {
+        let total = 0;
+        const agents = {};
+        const cells = FEEDS.map(([key]) => {
+          const f = d.feeds[key] || {};
+          total += f.requests || 0;
+          for (const [a, n] of f.top_agents || []) { agents[a] = (agents[a] || 0) + n; totals[a] = (totals[a] || 0) + n; }
+          return f.requests ? `<td>${fmt(f.requests)} (${f.clients})</td>` : `<td class="zero">0</td>`;
+        }).join("");
+        const top = Object.entries(agents).sort((a, b) => b[1] - a[1]).slice(0, 3)
+          .map(([a, n]) => `${esc(a)} ${fmt(n)}`).join(", ");
+        const label = new Date(d.date + "T12:00:00").toLocaleDateString(undefined, {weekday: "short", month: "short", day: "numeric"});
+        return `<tr><td>${label}</td>${cells}<td class="${total ? "" : "zero"}">${fmt(total)}</td><td class="agents">${top}</td></tr>`;
+      }).join("");
+      document.querySelector("#agents tbody").innerHTML = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 15)
+        .map(([a, n]) => `<tr><td>${esc(a)}</td><td>${fmt(n)}</td></tr>`).join("") ||
+        "<tr><td colspan='2' class='muted'>No requests yet.</td></tr>";
+      document.getElementById("updated").textContent = `Updated ${new Date().toLocaleTimeString()}. Counting started Dec 22, 2026.`;
+    }
+    document.getElementById("days").addEventListener("change", load);
+    load();
+    setInterval(load, 60000);
+  </script>
+</body>
+</html>
