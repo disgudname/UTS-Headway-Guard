@@ -216,10 +216,12 @@ def build_realtime(
     positions, updates = pb.FeedMessage(), pb.FeedMessage()
     _header(positions, now)
     _header(updates, now)
-    stats = {"vehicles": 0, "matched": 0, "unmatched": []}
+    stats = {"vehicles": 0, "matched": 0, "unmatched": [], "dropped": []}
     for v in sorted(vehicles, key=lambda v: v.vehicle_id):
         route_id = index.route_of.get(v.transloc_route_id or "")
         if route_id is None:
+            if v.transloc_route_id:  # app.py's watchdog decides which of these are real gaps (a lot shuttle isn't)
+                stats["dropped"].append([v.label, v.transloc_route_id])
             continue  # not on a route the static feed has (out of service, a lot shuttle, Charter...)
         stats["vehicles"] += 1
         bus_etas = etas.get((v.vehicle_id, v.transloc_route_id or ""), [])

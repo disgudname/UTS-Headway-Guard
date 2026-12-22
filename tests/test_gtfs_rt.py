@@ -182,3 +182,12 @@ def test_buses_are_published_by_bus_number_not_translocs_id():
     vp = positions.entity[0]
     assert vp.id == "vehicle-18432" and vp.vehicle.vehicle.id == "18432" and vp.vehicle.vehicle.label == "18432"
     assert {e.trip_update.vehicle.id for e in updates.entity} == {"18432"}
+
+
+def test_a_bus_on_a_route_the_feed_leaves_out_is_reported_as_dropped():
+    # Silver on its winter detour route 81 (2026-12-22): the feed had no such route and dropped the buses silently.
+    index = _two_trips()
+    buses = [_bus(), _bus(route="81", block=None, vid="9", label="20331")]
+    positions, _, stats = rt.build_realtime(index, SERVICE_DATE, DAY, buses, {("7", "10"): [("101", 60.0)]}, DAY + 7 * H)
+    assert [e.vehicle.vehicle.id for e in positions.entity] == ["18432"]
+    assert stats["dropped"] == [["20331", "81"]]

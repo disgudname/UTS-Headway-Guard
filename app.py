@@ -7623,6 +7623,7 @@ async def startup():
     app.state.boxscore_store = boxscore.BoxScoreStore(PRIMARY_DATA_DIR)
     app.state.boxscore_games = boxscore.GameLog(PRIMARY_DATA_DIR)
     asyncio.create_task(_boxscore_loop())
+    asyncio.create_task(_gtfs_watch_loop())
 
     def _uts_service_level(d):
         # "Recess Service" days (fall break etc.) run the Block Package's recess sheets (see uts_blocks._groups_for_day).
@@ -21456,6 +21457,8 @@ async def gtfs_status():
     rt = _gtfs_rt_cache.get("stats")
     if rt:
         body["realtime"] = rt
+    body["watch"] = {"checked_at": _gtfs_watch["checked_at"], "problems": _gtfs_watch["problems"],
+                     "grace_s": GTFS_WATCH_GRACE_S}
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
@@ -21525,6 +21528,61 @@ async def _gtfs_rt_current() -> Dict[str, Any]:
             "vehicle-positions": positions, "trip-updates": updates, "alerts": alerts,
         })
         return _gtfs_rt_cache
+
+
+GTFS_WATCH_GRACE_S = int(os.getenv("GTFS_WATCH_GRACE_S", "1200"))
+_gtfs_watch: Dict[str, Any] = {"since": {}, "sent": set(), "problems": [], "checked_at": None}
+
+
+def _gtfs_watch_problems(stats: Dict[str, Any], route_names: set, descriptions: Dict[str, str]) -> Dict[str, str]:
+    """Live gaps in the GTFS-RT feed (user, 2026-12-22: Green Line unmatched all recess and Silver missing for weeks went
+    unnoticed): a bus on a TransLoc route named like one of our lines that the feed leaves out (a new detour route), or
+    a bus in the feed that no trip matches."""
+    out: Dict[str, str] = {}
+    for label, tid in stats.get("dropped") or []:
+        name = descriptions.get(str(tid))
+        if name in route_names:
+            out[f"route:{tid}"] = f"{name}: bus {label} is on TransLoc route {tid}, which the GTFS feed leaves out"
+    for label in stats.get("unmatched") or []:
+        out[f"bus:{label}"] = f"Bus {label} is in GTFS-RT but matches no trip, so it has no predictions"
+    return out
+
+
+async def _gtfs_watch_loop() -> None:
+    await asyncio.sleep(180)
+    while True:
+        try:
+            rt = await _gtfs_rt_current()
+            try:
+                cfg = json.loads((Path(__file__).resolve().parent / "config" / "gtfs.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                cfg = {}
+            names = {r.get("name") for r in cfg.get("routes", []) if r.get("name")}
+            desc = {str(r.get("RouteID")): str(r.get("Description") or "")
+                    for r in (getattr(state, "routes_raw", []) or []) if isinstance(r, dict)}
+            problems = _gtfs_watch_problems(rt.get("stats") or {}, names, desc)
+            now = time.time()
+            since = _gtfs_watch["since"]
+            for k in list(since):
+                if k not in problems:
+                    del since[k]
+            for k in problems:
+                since.setdefault(k, now)
+            today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+            _gtfs_watch["sent"] = {s for s in _gtfs_watch["sent"] if s[0] == today}
+            due = [k for k in problems if now - since[k] >= GTFS_WATCH_GRACE_S and (today, k) not in _gtfs_watch["sent"]]
+            if due:
+                mins = GTFS_WATCH_GRACE_S // 60
+                text = "\n".join(f"{problems[k]} (for {int((now - since[k]) // 60)}+ min)" for k in due)
+                if await send_ntfy(text, title=f"GTFS feed gap (over {mins} min)", tags="warning"):
+                    _gtfs_watch["sent"].update((today, k) for k in due)
+            _gtfs_watch["problems"] = [
+                {"key": k, "message": m, "since": datetime.fromtimestamp(since[k], ZoneInfo("America/New_York"))
+                 .isoformat(timespec="seconds")} for k, m in problems.items()]
+            _gtfs_watch["checked_at"] = datetime.fromtimestamp(now, ZoneInfo("America/New_York")).isoformat(timespec="seconds")
+        except Exception as exc:
+            print(f"[gtfs-watch] {exc!r}")
+        await asyncio.sleep(60)
 
 
 @app.get("/gtfs-rt/{feed_name}.pb")
