@@ -57,3 +57,9 @@ def test_daily_report_every_day():
     assert "Top programs: Transit/5 602" in text and "ABOVE USUAL" not in text
     days[day.isoformat()]["trip-updates"]["requests"] = 5000
     assert "WELL ABOVE USUAL" in u.daily_report(days, day)
+
+
+def test_summary_stops_where_counting_began(tmp_path):
+    usage = u.Usage(tmp_path)
+    usage.record(date(2026, 12, 22), "alerts", "1.1.1.1", "x")
+    assert [d["date"] for d in usage.summary(date(2026, 12, 24), 30)] == ["2026-12-24", "2026-12-23", "2026-12-22"]

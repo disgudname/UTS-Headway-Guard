@@ -96,8 +96,11 @@ class Usage:
 
     def summary(self, today: date, days: int = 14) -> List[Dict[str, Any]]:
         out = []
+        first = min(self.days) if self.days else today.isoformat()  # nothing before counting began
         for k in range(days):
             d = (today - timedelta(days=k)).isoformat()
+            if d < first:
+                break
             feeds = self.days.get(d) or {}
             out.append({"date": d, "feeds": {f: {
                 "requests": r.get("requests", 0), "clients": r.get("clients", 0),
