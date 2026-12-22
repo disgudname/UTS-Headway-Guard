@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 NONE_LEVEL = "none"
 RECESS_LEVEL = "recess"
 EXAM_LEVEL = "exam"
+STALE_ROUTE_DAYS = 7
 # "Health Commuter" on the UTS calendar (e.g. Wed 2026-11-25, the day before Thanksgiving): only Purple, the health
 # system commuter line, runs.
 HEALTH_LEVEL = "health"
@@ -332,6 +333,12 @@ class _Feed:
                 self.route_of[str(tid)] = r["route_id"]
                 self.exam_routes.add(str(tid))
         self.evening = {str(v.get("to")) for v in (inp.evening_pairs or {}).values() if v.get("to")}
+        # "_seen" (app.py _gtfs_routes): the last day TransLoc listed the route. A route gone for over a week (Silver
+        # 58 while its winter detour 81 runs, 2026-12) loses ties to one TransLoc lists now, so the feed follows the
+        # detour and goes back by itself when it ends. Routes with no "_seen" (tests, old stores) count as current.
+        stale_before = (inp.start - timedelta(days=STALE_ROUTE_DAYS)).isoformat()
+        self.stale_routes = {str(r.get("RouteID")) for r in inp.routes_raw
+                             if isinstance(r, dict) and r.get("_seen") and str(r["_seen"]) < stale_before}
         self.trips: List[Dict[str, Any]] = []
         self.trip_index: Dict[str, "IndexedTrip"] = {}
         self.stop_times: List[Dict[str, Any]] = []
@@ -403,7 +410,7 @@ class _Feed:
         if len(cands) > 1:
             # Still ambiguous: the route TransLoc lists first wins, so the choice is at least stable.
             order = [str(r.get("RouteID")) for r in self.inp.routes_raw]
-            cands.sort(key=lambda r: order.index(r) if r in order else len(order))
+            cands.sort(key=lambda r: (r in self.stale_routes, order.index(r) if r in order else len(order)))
         return cands[0] if cands else None
 
     def _run_s(self, route: Route, i: int, j: int) -> float:

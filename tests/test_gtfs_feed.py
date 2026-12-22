@@ -337,3 +337,21 @@ def test_night_pilot_follows_the_calendars_night_pilot_column():
     tables, _ = g.build_feed(inp)
     days = {r["date"] for r in tables["calendar_dates.txt"] if r["service_id"].startswith("night")}
     assert "20261019" in days and "20261020" not in days
+
+
+def test_a_route_transloc_stopped_listing_loses_ties_to_a_current_one():
+    # Silver 58 is gone from TransLoc while its winter detour 81 runs: trips go on 81 (2026-12-22).
+    blocks = {"[09]": {"route_ids": ["10", "11"], "weekday_groups": [
+        {"weekdays": [0, 1, 2, 3, 4], "stops": [[7 * H, "AA"], [7 * H + 600, "BB"]]}]}}
+    timestops = {**TIMESTOPS, "AA": {"10": "100", "11": "200"}, "BB": {"10": "102", "11": "202"}}
+    inp = _inputs(blocks)
+    inp.timestops = timestops
+    from datetime import timedelta
+    old = (inp.start - timedelta(days=30)).isoformat()
+    inp.routes_raw = [{**r, "_seen": old} if str(r.get("RouteID")) == "10" else {**r, "_seen": inp.start.isoformat()}
+                      for r in inp.routes_raw]
+    tables, _ = g.build_feed(inp)
+    assert {t["shape_id"].split("-")[1] for t in tables["trips.txt"]} == {"11"}
+    inp.routes_raw = [{k: v for k, v in r.items() if k != "_seen"} for r in inp.routes_raw]
+    tables, _ = g.build_feed(inp)
+    assert {t["shape_id"].split("-")[1] for t in tables["trips.txt"]} == {"10"}

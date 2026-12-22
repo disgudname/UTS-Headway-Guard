@@ -43,7 +43,7 @@
     {"route_id": "green-loop", "name": "Green Loop", "transloc_ids": ["54"]},
     {"route_id": "orange", "name": "Orange Line", "transloc_ids": ["53"]},
     {"route_id": "orange-loop", "name": "Orange Loop", "transloc_ids": ["55"]},
-    {"route_id": "silver", "name": "Silver Line", "transloc_ids": ["58"]},
+    {"route_id": "silver", "name": "Silver Line", "transloc_ids": ["58", "81"]},
     {"route_id": "night-pilot", "name": "Night Pilot", "transloc_ids": ["59"]},
     {"route_id": "purple", "name": "Purple Line", "transloc_ids": ["72", "74", "73"]}
   ],

@@ -21342,9 +21342,10 @@ def _gtfs_routes() -> List[Dict[str, Any]]:
     except (OSError, ValueError):
         pass
     merged = dict(stored)
+    today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     for r in list(getattr(state, "routes_raw", []) or []):
         if isinstance(r, dict) and r.get("RouteID") is not None and r.get("Stops"):
-            merged[str(r["RouteID"])] = r
+            merged[str(r["RouteID"])] = {**r, "_seen": today}  # gtfs_feed prefers routes TransLoc still lists
     if merged != stored:
         try:
             GTFS_ROUTES_PATH.parent.mkdir(parents=True, exist_ok=True)
