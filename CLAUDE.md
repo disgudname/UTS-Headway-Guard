@@ -44,6 +44,7 @@ This document provides comprehensive guidance for AI assistants working with the
 ├── cat_gtfs.py                 # CAT's published GTFS static schedule
 ├── gtfs_feed.py                # OUR GTFS static feed (/gtfs.zip) from the block packages; see Endpoints
 ├── gtfs_rt.py                  # GTFS-Realtime (/gtfs-rt/*.pb) on top of it: positions, our ETAs, notices
+├── gtfs_usage.py               # Counts use of the public GTFS feeds per day; pushes when a feed's traffic jumps
 ├── spare_client.py             # Spare Labs (van dispatch) API client
 ├── viriciti_client.py          # ViriCiti WebSocket client (bus state of charge)
 ├── push_subscriptions.py       # Web Push subscription storage

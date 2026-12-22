@@ -66,6 +66,7 @@ import onboard_log
 import uts_blocks
 import gtfs_feed
 import gtfs_rt
+import gtfs_usage
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response, Query
 from starlette.middleware.gzip import GZipMiddleware
@@ -2359,6 +2360,21 @@ def distance_to_segment_m(lat: float, lon: float, route: Route, seg_idx: int) ->
 # App & state
 # ---------------------------
 app = FastAPI(title="UVATransit Operations Dashboard")
+
+_gtfs_usage = gtfs_usage.Usage(PRIMARY_DATA_DIR)
+
+
+@app.middleware("http")
+async def _count_gtfs_feed_requests(request: Request, call_next):
+    feed = gtfs_usage.feed_for_path(request.url.path)
+    if feed:
+        try:
+            client = request.headers.get("fly-client-ip") or (request.client.host if request.client else "")
+            _gtfs_usage.record(datetime.now(ZoneInfo("America/New_York")).date(), feed, client,
+                               request.headers.get("user-agent", ""))
+        except Exception as exc:  # counting must never break the feed
+            print(f"[gtfs-usage] {exc!r}")
+    return await call_next(request)
 
 # Every SSE endpoint in this app (checked exhaustively via every StreamingResponse(...,
 # media_type="text/event-stream") call site) -- these must never be gzipped.
@@ -7624,6 +7640,7 @@ async def startup():
     app.state.boxscore_games = boxscore.GameLog(PRIMARY_DATA_DIR)
     asyncio.create_task(_boxscore_loop())
     asyncio.create_task(_gtfs_watch_loop())
+    asyncio.create_task(_gtfs_usage_loop())
 
     def _uts_service_level(d):
         # "Recess Service" days (fall break etc.) run the Block Package's recess sheets (see uts_blocks._groups_for_day).
@@ -21457,6 +21474,7 @@ async def gtfs_status():
     rt = _gtfs_rt_cache.get("stats")
     if rt:
         body["realtime"] = rt
+    body["usage"] = _gtfs_usage.summary(datetime.now(ZoneInfo("America/New_York")).date(), 14)
     body["watch"] = {"checked_at": _gtfs_watch["checked_at"], "problems": _gtfs_watch["problems"],
                      "grace_s": GTFS_WATCH_GRACE_S}
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
@@ -21583,6 +21601,30 @@ async def _gtfs_watch_loop() -> None:
         except Exception as exc:
             print(f"[gtfs-watch] {exc!r}")
         await asyncio.sleep(60)
+
+
+GTFS_USAGE_PUSH_HOUR = int(os.getenv("GTFS_USAGE_PUSH_HOUR", "9"))
+
+
+async def _gtfs_usage_loop() -> None:
+    """Saves the feed-use counts every minute, and once a day (after GTFS_USAGE_PUSH_HOUR) pushes on NTFY_TOPIC if
+    yesterday's use of a feed jumped well above its usual (gtfs_usage.jump_report)."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            now = datetime.now(ZoneInfo("America/New_York"))
+            if _gtfs_usage.dirty:
+                _gtfs_usage.save(now.date())
+            yesterday = now.date() - timedelta(days=1)
+            if now.hour >= GTFS_USAGE_PUSH_HOUR and _gtfs_usage.pushed_for != yesterday.isoformat():
+                _gtfs_usage.pushed_for = yesterday.isoformat()
+                _gtfs_usage.save(now.date())
+                lines = gtfs_usage.jump_report(_gtfs_usage.days, yesterday)
+                if lines:
+                    await send_ntfy("\n".join(lines), title=f"GTFS feed traffic up ({yesterday:%a %m-%d})",
+                                    tags="chart_with_upwards_trend")
+        except Exception as exc:
+            print(f"[gtfs-usage] {exc!r}")
 
 
 @app.get("/gtfs-rt/{feed_name}.pb")
