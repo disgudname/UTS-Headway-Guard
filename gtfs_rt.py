@@ -299,9 +299,39 @@ def _epoch(text: Optional[str]) -> Optional[int]:
         return None
 
 
-def build_alerts(index: FeedIndex, notices: Sequence[Dict[str, Any]], known_stop_ids: Iterable[str], now: float) -> Any:
-    """Alerts FeedMessage from the active, public system notices. A notice for routes or stops this feed doesn't have
-    (a lot shuttle, a CAT stop) is left out rather than widened to the whole agency."""
+TRANSLOC_ALERT_WIDE_LINES = 4  # an alert naming this many of our lines ("No Gold, Green, Orange, or Silver") is agency-wide
+
+
+def _transloc_alert_text(text: str) -> Tuple[str, str]:
+    """(header, description) of a TransLoc rider alert: its first line, and the whole text, without the *bold* marks."""
+    lines = [" ".join(l.replace("*", "").split()) for l in str(text or "").splitlines()]
+    lines = [l for l in lines if l]
+    # TransLoc's alerts open with the agency name ("UVATransit:", "UVATransit *Holiday Service Changes*"): the
+    # headline is what follows it, or the next line when nothing does.
+    lines = [re.sub(r"^UVA\s*Transit\s*:?\s*", "", l, flags=re.I) if k == 0 else l for k, l in enumerate(lines)]
+    lines = [l for l in lines if l]
+    body = "\n".join(lines)
+    return (lines[0] if lines else ""), body
+
+
+def _transloc_alert_routes(text: str, route_names: Dict[str, str]) -> List[str]:
+    """GTFS route ids a TransLoc alert is about. Its alerts carry no targeting, so: the lines its text names ("Silver
+    Line" -> silver; "Green" -> Green Line and Green Loop). [] means agency-wide (no line named, or most of them)."""
+    words: Dict[str, List[str]] = {}
+    for rid, name in route_names.items():
+        word = "Night Pilot" if name.lower().startswith("night pilot") else name.split(" ")[0]
+        words.setdefault(word, []).append(rid)
+    named = [w for w in words if re.search(rf"\b{re.escape(w)}\b", text, re.I)]
+    if len(named) >= TRANSLOC_ALERT_WIDE_LINES:
+        return []
+    return sorted({rid for w in named for rid in words[w]})
+
+
+def build_alerts(index: FeedIndex, notices: Sequence[Dict[str, Any]], known_stop_ids: Iterable[str], now: float,
+                 transloc_alerts: Sequence[Dict[str, Any]] = (), route_names: Optional[Dict[str, str]] = None) -> Any:
+    """Alerts FeedMessage from the active, public system notices, then TransLoc's rider alerts (the Alerts bell on its
+    rider site, user 2026-12-22). A notice for routes or stops this feed doesn't have (a lot shuttle, a CAT stop) is
+    left out rather than widened to the whole agency."""
     msg = pb.FeedMessage()
     _header(msg, now)
     stops = set(known_stop_ids)
@@ -343,4 +373,36 @@ def build_alerts(index: FeedIndex, notices: Sequence[Dict[str, Any]], known_stop
         if long_text and long_text != short_text:
             tr = alert.description_text.translation.add()
             tr.text, tr.language = long_text, "en"
+    names = route_names or {}
+    for a in transloc_alerts:
+        start, end = a.get("start"), a.get("end")
+        if (start and now < start) or (end and now > end):
+            continue
+        header, body = _transloc_alert_text(a.get("text") or "")
+        if not header:
+            continue
+        routes = [r for r in _transloc_alert_routes(body, names) if r in set(index.route_of.values())]
+        ent = msg.entity.add()
+        ent.id = f"transloc-{a.get('id') or len(msg.entity)}"
+        alert = ent.alert
+        if start or end:
+            period = alert.active_period.add()
+            if start:
+                period.start = int(start)
+            if end:
+                period.end = int(end)
+        for r in routes or [None]:
+            ie = alert.informed_entity.add()
+            if r:
+                ie.route_id = r
+            else:
+                ie.agency_id = index.agency_id
+        alert.cause = pb.Alert.UNKNOWN_CAUSE
+        alert.effect = pb.Alert.UNKNOWN_EFFECT
+        alert.severity_level = pb.Alert.INFO
+        tr = alert.header_text.translation.add()
+        tr.text, tr.language = header, "en"
+        if body != header:
+            tr = alert.description_text.translation.add()
+            tr.text, tr.language = body, "en"
     return msg

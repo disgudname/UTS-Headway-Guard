@@ -21515,6 +21515,39 @@ def _gtfs_rt_vehicles(blocks: Dict[str, str], now: float) -> List[gtfs_rt.Vehicl
     return out
 
 
+TRANSLOC_RIDER_ALERTS_URL = "https://uva.transloc.com/Services/JSONPRelay.svc/GetTwitterJSON"  # rider site's Alerts bell
+TRANSLOC_RIDER_ALERTS_TTL_S = 120.0
+_transloc_rider_alerts_cache: Dict[str, Any] = {"ts": 0.0, "alerts": []}
+
+
+async def _transloc_rider_alerts() -> List[Dict[str, Any]]:
+    """TransLoc's rider alerts as {id, text, start, end} (epoch seconds), for GTFS-RT. On a failed read the last good
+    list is kept (an outage must not wipe the alerts out of the feed)."""
+    now = time.time()
+    if now - _transloc_rider_alerts_cache["ts"] < TRANSLOC_RIDER_ALERTS_TTL_S:
+        return _transloc_rider_alerts_cache["alerts"]
+    _transloc_rider_alerts_cache["ts"] = now
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(TRANSLOC_RIDER_ALERTS_URL)
+            resp.raise_for_status()
+            raw = resp.json() or []
+    except Exception as exc:
+        print(f"[gtfs-rt] TransLoc rider alerts unavailable: {exc!r}")
+        return _transloc_rider_alerts_cache["alerts"]
+
+    def epoch(s: Any) -> Optional[float]:
+        try:
+            return datetime.strptime(str(s), "%a %b %d %H:%M:%S %z %Y").timestamp() if s else None
+        except ValueError:
+            return None
+
+    alerts = [{"id": a.get("id"), "text": a.get("text") or "", "start": epoch(a.get("created_at")),
+               "end": epoch(a.get("end_date"))} for a in raw if isinstance(a, dict) and a.get("text")]
+    _transloc_rider_alerts_cache["alerts"] = alerts
+    return alerts
+
+
 async def _gtfs_rt_current() -> Dict[str, Any]:
     async with _gtfs_rt_lock:
         now = time.time()
@@ -21536,7 +21569,13 @@ async def _gtfs_rt_current() -> Dict[str, Any]:
             index, service_date, day_start, _gtfs_rt_vehicles(gtfs_rt.blocks_by_vehicle(payload), now),
             gtfs_rt.etas_by_vehicle(payload), now, occupancy_steps=feed.get("_occupancy"),
         )
-        alerts = gtfs_rt.build_alerts(index, _get_active_system_notices(), feed["_stop_ids"], now)
+        try:
+            cfg = json.loads((Path(__file__).resolve().parent / "config" / "gtfs.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cfg = {}
+        names = {r["route_id"]: r.get("name") or "" for r in cfg.get("routes", []) if r.get("route_id")}
+        alerts = gtfs_rt.build_alerts(index, _get_active_system_notices(), feed["_stop_ids"], now,
+                                      transloc_alerts=await _transloc_rider_alerts(), route_names=names)
         stats["alerts"] = len(alerts.entity)
         stats["trip_updates"] = len(updates.entity)
         stats["built_at"] = datetime.fromtimestamp(now, ZoneInfo("America/New_York")).isoformat(timespec="seconds")

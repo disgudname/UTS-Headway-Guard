@@ -191,3 +191,30 @@ def test_a_bus_on_a_route_the_feed_leaves_out_is_reported_as_dropped():
     positions, _, stats = rt.build_realtime(index, SERVICE_DATE, DAY, buses, {("7", "10"): [("101", 60.0)]}, DAY + 7 * H)
     assert [e.vehicle.vehicle.id for e in positions.entity] == ["18432"]
     assert stats["dropped"] == [["20331", "81"]]
+
+
+def test_transloc_rider_alerts_are_published_by_the_lines_they_name():
+    index = _two_trips()  # TransLoc routes 10/11 -> GTFS "gold"
+    names = {"gold": "Gold Line", "silver": "Silver Line"}
+    transloc = [
+        {"id": 249, "text": "UVATransit:\n\nStarting Wednesday, *Gold Line* will detour Ivy Rd.", "start": DAY - 60,
+         "end": DAY + 3600},
+        {"id": 248, "text": "UVATransit *Holiday Service Changes*\nNo weekend service.", "start": DAY - 60, "end": None},
+        {"id": 7, "text": "Old news", "start": DAY - 7200, "end": DAY - 3600},
+    ]
+    msg = rt.build_alerts(index, [], [], DAY, transloc_alerts=transloc, route_names=names)
+    by_id = {e.id: e.alert for e in msg.entity}
+    assert set(by_id) == {"transloc-249", "transloc-248"}
+    assert by_id["transloc-249"].informed_entity[0].route_id == "gold"
+    assert by_id["transloc-249"].header_text.translation[0].text.startswith("Starting Wednesday, Gold Line will")
+    assert not by_id["transloc-249"].description_text.translation  # one line: the headline says it all
+    assert by_id["transloc-248"].description_text.translation[0].text == "Holiday Service Changes\nNo weekend service."
+    assert by_id["transloc-248"].informed_entity[0].agency_id == "UTS"
+    assert by_id["transloc-248"].header_text.translation[0].text == "Holiday Service Changes"
+
+
+def test_an_alert_naming_most_lines_is_agency_wide():
+    names = {"gold": "Gold Line", "green": "Green Line", "green-loop": "Green Loop", "orange": "Orange Line",
+             "silver": "Silver Line", "purple": "Purple Line"}
+    assert rt._transloc_alert_routes("Purple Line ONLY. No Gold, Green, Orange, or Silver service.", names) == []
+    assert rt._transloc_alert_routes("Green and Gold on McCormick", names) == ["gold", "green", "green-loop"]
