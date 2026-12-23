@@ -20,6 +20,11 @@
     td.agents { font-size: 0.85rem; color: #333; }
     .controls { margin: 1rem 0; }
     select { font-size: 1rem; padding: 0.2rem 0.4rem; }
+    .hours { display: flex; gap: 1px; align-items: flex-end; height: 22px; min-width: 120px; }
+    .hours span { flex: 1; background: #E57200; min-height: 1px; }
+    .hours span.none { background: #e5e5e5; }
+    td.ua { font-size: 0.75rem; color: #666; text-align: left; word-break: break-all; max-width: 260px; }
+    td.time, th.time { white-space: nowrap; }
     @media (max-width: 700px) { td.agents { display: none; } th.agents { display: none; } body { padding: 0 0.75rem; } }
   </style>
 </head>
@@ -44,15 +49,28 @@
   <p class="muted">Top programs over the days shown, by the name each client sends (its user agent).</p>
   <table id="agents"><thead><tr><th>Program</th><th>Requests</th></tr></thead><tbody></tbody></table>
 
+  <h2>Who fetched, and when</h2>
+  <div class="controls"><label>Day <select id="pday"></select></label></div>
+  <p class="muted">Each program on the chosen day: its first and last request (Eastern), requests per feed, distinct clients,
+    and requests by hour from midnight to 11 PM. Web browsers are shown as browser and device. Hourly detail starts Dec 23, 2026.</p>
+  <table id="programs"><thead><tr><th>Program</th><th class="time">First</th><th class="time">Last</th><th>Requests</th>
+    <th>Clients</th><th>By feed</th><th>By hour</th><th class="agents">Full user agent</th></tr></thead><tbody></tbody></table>
+
+  <h2>Latest requests</h2>
+  <p class="muted">The most recent 100 requests. "Client" is the scrambled IP, so requests from the same client on the same day share it.</p>
+  <table id="recent"><thead><tr><th class="time">Time</th><th>Feed</th><th>Program</th><th>Client</th></tr></thead><tbody></tbody></table>
+
   <script>
     const FEEDS = [["gtfs.zip", "Timetable zip"], ["vehicle-positions", "Positions"],
                    ["trip-updates", "Trip updates"], ["alerts", "Alerts"]];
     const fmt = n => (n || 0).toLocaleString();
     const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
+    const FEED_NAME = Object.fromEntries(FEEDS);
     async function load() {
       const days = document.getElementById("days").value;
-      const res = await fetch(`/v1/gtfs/usage?days=${days}`, {cache: "no-store"});
+      const pday = document.getElementById("pday").value;
+      const res = await fetch(`/v1/gtfs/usage?days=${days}` + (pday ? `&day=${pday}` : ""), {cache: "no-store"});
       const data = await res.json();
       const head = document.querySelector("#table thead");
       head.innerHTML = "<tr><th>Day</th>" + FEEDS.map(f => `<th>${f[1]}</th>`).join("") +
@@ -76,9 +94,30 @@
       document.querySelector("#agents tbody").innerHTML = Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 15)
         .map(([a, n]) => `<tr><td>${esc(a)}</td><td>${fmt(n)}</td></tr>`).join("") ||
         "<tr><td colspan='2' class='muted'>No requests yet.</td></tr>";
+      const pick = document.getElementById("pday");
+      if (!pick.options.length) {
+        pick.innerHTML = data.days.map(d => `<option value="${d.date}">${new Date(d.date + "T12:00:00").toLocaleDateString(undefined, {weekday: "short", month: "short", day: "numeric"})}</option>`).join("");
+      }
+      const progs = data.programs || [];
+      document.querySelector("#programs tbody").innerHTML = progs.map(p => {
+        const max = Math.max(1, ...Object.values(p.hours || {}));
+        const bars = Array.from({length: 24}, (_, h) => {
+          const n = (p.hours || {})[String(h).padStart(2, "0")] || 0;
+          return `<span class="${n ? "" : "none"}" style="height:${n ? Math.max(15, 100 * n / max) : 5}%" title="${String(h).padStart(2, "0")}:00 ${n} requests"></span>`;
+        }).join("");
+        const feeds = Object.entries(p.feeds || {}).map(([f, n]) => `${esc(FEED_NAME[f] || f)} ${fmt(n)}`).join("<br>");
+        return `<tr><td>${esc(p.program)}</td><td class="time">${p.first}</td><td class="time">${p.last}</td><td>${fmt(p.requests)}</td>` +
+          `<td>${p.clients}</td><td class="agents">${feeds}</td><td><div class="hours">${bars}</div></td><td class="ua agents">${esc(p.user_agent || "")}</td></tr>`;
+      }).join("") || "<tr><td colspan='8' class='muted'>No requests that day (or before hourly detail began).</td></tr>";
+      document.querySelector("#recent tbody").innerHTML = (data.recent || []).map(r => {
+        const t = new Date(r.time);
+        return `<tr><td class="time">${t.toLocaleDateString(undefined, {month: "short", day: "numeric"})} ${t.toLocaleTimeString()}</td>` +
+          `<td>${esc(FEED_NAME[r.feed] || r.feed)}</td><td>${esc(r.program)}</td><td>${esc(r.client)}</td></tr>`;
+      }).join("") || "<tr><td colspan='4' class='muted'>None yet.</td></tr>";
       document.getElementById("updated").textContent = `Updated ${new Date().toLocaleTimeString()}. Counting started Dec 22, 2026.`;
     }
     document.getElementById("days").addEventListener("change", load);
+    document.getElementById("pday").addEventListener("change", load);
     load();
     setInterval(load, 60000);
   </script>

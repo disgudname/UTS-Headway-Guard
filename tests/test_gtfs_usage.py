@@ -63,3 +63,30 @@ def test_summary_stops_where_counting_began(tmp_path):
     usage = u.Usage(tmp_path)
     usage.record(date(2026, 12, 22), "alerts", "1.1.1.1", "x")
     assert [d["date"] for d in usage.summary(date(2026, 12, 24), 30)] == ["2026-12-24", "2026-12-23", "2026-12-22"]
+
+
+def test_programs_record_when_and_what(tmp_path):
+    from datetime import datetime
+    import gtfs_usage as u
+    usage = u.Usage(tmp_path)
+    day = datetime(2026, 12, 23, 9, 5, 1)
+    ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile Safari/604.1"
+    usage.record(day.date(), "trip-updates", "1.2.3.4", ua, when=day)
+    usage.record(day.date(), "alerts", "1.2.3.4", ua, when=day.replace(hour=11, minute=30))
+    usage.record(day.date(), "gtfs.zip", "5.6.7.8", "UVA-Wayfinder-local/0.1", when=day.replace(hour=10))
+    usage.save(day.date())
+    again = u.Usage(tmp_path)
+    progs = {p["program"]: p for p in again.programs(day.date())}
+    iphone = progs["browser: Safari on iPhone"]
+    assert (iphone["first"], iphone["last"], iphone["requests"], iphone["clients"]) == ("09:05:01", "11:30:01", 2, 1)
+    assert iphone["feeds"] == {"trip-updates": 1, "alerts": 1} and iphone["hours"] == {"09": 1, "11": 1}
+    assert progs["UVA-Wayfinder-local/0.1"]["requests"] == 1
+    assert [r["program"] for r in again.recent][-1] == "UVA-Wayfinder-local/0.1"
+
+
+def test_agent_labels():
+    import gtfs_usage as u
+    assert u.agent_label("UVA-Transit-MCP/0.1 (+https://x)") == "UVA-Transit-MCP/0.1"
+    assert u.agent_label("Mozilla/5.0 (Windows NT 10.0) AppleWebKit Chrome/131 Safari/537") == "browser: Chrome on Windows"
+    assert u.agent_label("Mozilla/5.0 AppleWebKit (compatible; Claude-User/1.0)") == "Claude-User"
+    assert u.agent_label("") == "(none)"

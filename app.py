@@ -2370,8 +2370,8 @@ async def _count_gtfs_feed_requests(request: Request, call_next):
     if feed:
         try:
             client = request.headers.get("fly-client-ip") or (request.client.host if request.client else "")
-            _gtfs_usage.record(datetime.now(ZoneInfo("America/New_York")).date(), feed, client,
-                               request.headers.get("user-agent", ""))
+            now_et = datetime.now(ZoneInfo("America/New_York"))
+            _gtfs_usage.record(now_et.date(), feed, client, request.headers.get("user-agent", ""), when=now_et)
         except Exception as exc:  # counting must never break the feed
             print(f"[gtfs-usage] {exc!r}")
     return await call_next(request)
@@ -16092,10 +16092,16 @@ async def uva_ride_points_api():
 
 
 @app.get("/v1/gtfs/usage")
-async def gtfs_usage_data(days: int = Query(30, ge=1, le=gtfs_usage.KEEP_DAYS)):
+async def gtfs_usage_data(days: int = Query(30, ge=1, le=gtfs_usage.KEEP_DAYS), day: Optional[str] = None):
     """Use of the public GTFS feeds per day, newest first (gtfs_usage.py); the data behind /gtfs-usage."""
     today = datetime.now(ZoneInfo("America/New_York")).date()
-    return JSONResponse({"days": _gtfs_usage.summary(today, days)}, headers={"Cache-Control": "no-store"})
+    try:
+        pday = date.fromisoformat(day) if day else today
+    except ValueError:
+        raise HTTPException(status_code=400, detail="day must be YYYY-MM-DD")
+    return JSONResponse({"days": _gtfs_usage.summary(today, days), "programs_day": pday.isoformat(),
+                         "programs": _gtfs_usage.programs(pday), "recent": list(reversed(_gtfs_usage.recent[-100:]))},
+                        headers={"Cache-Control": "no-store"})
 
 @app.get("/rss")
 async def rss_redirect():
