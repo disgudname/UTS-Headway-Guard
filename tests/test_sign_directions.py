@@ -126,3 +126,37 @@ def test_same_bus_counted_once_at_first_listed_stop():
          patch.object(app_module, "_next_destination_label", return_value="Barracks"):
         out, _ = asyncio.run(_transloc_arrivals(["200", "108"], None, show_directions=True))
     assert out == [("Gold>Barracks", 180.0), ("Gold>Barracks", 1500.0)]
+
+
+def test_our_etas_keep_each_direction_label(monkeypatch):
+    # NGPG with "Our ETAs" on: Gold Line passes stop 200 both ways (two RouteStopIds). Our times
+    # replace TransLoc's per direction, and a direction only our engine has still gets its label.
+    payload = [
+        {"RouteDescription": "Gold Line", "RouteId": 57, "RouteStopId": 824, "StopId": 200,
+         "StopDescription": "Massie Rd", "Times": [{"Seconds": 881, "VehicleId": 1}]},
+    ]
+    ours = [
+        {"RouteId": "57", "RouteStopId": "824", "Times": [{"VehicleId": 1, "Seconds": 700.2}]},
+        {"RouteId": "57", "RouteStopId": "834", "Times": [{"VehicleId": 2, "Seconds": 300.0}]},
+    ]
+    routes = [{"RouteID": 57, "Description": "Gold Line", "Stops": [
+        {"StopID": 200, "RouteStopID": 824}, {"StopID": 200, "RouteStopID": 834}]}]
+
+    async def fake_get(*args, **kwargs):
+        return [dict(e) for e in payload]
+
+    async def fake_eta():
+        return {"arrivals": ours}
+
+    dests = {"824": "Barracks", "834": "Hereford"}
+    monkeypatch.setattr(app_module.state, "routes_raw", routes, raising=False)
+    with patch.object(app_module, "_proxy_transloc_get", fake_get), \
+         patch.object(app_module, "eta_uts_stop_arrivals", fake_eta), \
+         patch.object(app_module, "_layover_leaves_epoch", return_value=None), \
+         patch.object(app_module, "_next_destination_label", side_effect=lambda r, rs, **k: dests[str(rs)]), \
+         patch.object(app_module, "_then_destination_label", return_value=None):
+        directed, _ = asyncio.run(_transloc_arrivals(
+            ["200"], None, show_directions=True, direction_names={"Hereford": "Grnds", "Barracks": "Barcks"},
+            direction_routes=["Gold Line"], our_etas=True,
+        ))
+    assert sorted(directed) == [("Gold>Barcks", 700.0), ("Gold>Grnds", 300.0)]
