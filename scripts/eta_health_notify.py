@@ -41,7 +41,8 @@ it was 10-15 min away. If those fields are missing, say instead how far off a ty
 (median_abs_err_s), and leave TransLoc out unless tl_median_err_s is there.
 Line 3 is the missed-bus risk, from late_over_2min_pct (use late_over_2min_pct_excl_near_term_only when present, which
 leaves Purple and Orange out: they have their own share in routes.<name>.late_over_2min_pct and their own 12% limit,
-so mention Orange's own share only when it is a breach): it is the share of ETAs where the bus LEFT more than 2 minutes BEFORE the time shown, i.e. a rider
+so mention Orange's own share only when it is a breach; when that field is ABSENT and every route in "routes" is Purple or Orange, the share IS those
+routes' own (e.g. Health Commuter days, Purple alone): say "(all Purple Line)", never "not counting Purple"): it is the share of ETAs where the bus LEFT more than 2 minutes BEFORE the time shown, i.e. a rider
 trusting it could have missed the bus. Say it as "1 in N" ETAs (round to a friendly number: 1 in 1,000, 1 in 50...),
 or "none" at 0. The target is under 3 in 100. NEVER call this "late": in plain words it is the bus coming early.
 Line 4, only when "early" shows any over_2min above 0: HOW early, from "early" (Purple, Orange and lot shuttles are
@@ -214,12 +215,18 @@ def fallback_summary(last):
     if ours is not None and tl is not None:
         lines.append(f"Right on time: {round(ours)}% of our times, {round(tl)}% of TransLoc's.")
     late = d.get("late_over_2min_pct_excl_near_term_only")
-    if late is None:
-        late = d.get("late_over_2min_pct")
     apart = sorted({n.split()[0] for n in d.get("scored_separately") or []})
-    if not apart and d.get("purple_in_service"):
-        apart = ["Purple"]
-    not_counting = f" (not counting {' or '.join(apart)})." if apart else "."
+    only = sorted({n.split()[0] for n in (d.get("routes") or {})})
+    if late is None and only and set(only) <= {"Purple", "Orange"}:
+        # Only the routes judged on their own share ran (Health Commuter days: Purple alone), so the whole share is theirs.
+        late = d.get("late_over_2min_pct")
+        not_counting = f" (all {' and '.join(only)} Line)."
+    else:
+        if late is None:
+            late = d.get("late_over_2min_pct")
+        if not apart and d.get("purple_in_service"):
+            apart = ["Purple"]
+        not_counting = f" (not counting {' or '.join(apart)})." if apart else "."
     if late:
         lines.append(f"Bus left before the time shown: 1 in {max(1, round(100 / late))}" + not_counting)
     elif late is not None:

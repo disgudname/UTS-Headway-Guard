@@ -68,3 +68,10 @@ def test_windows_with_no_buses_send_nothing_but_failures_still_do():
     assert n.no_service(json.dumps({"inconclusive": "only 12 scoreable predictions -- too little data to trust"}))
     assert not n.no_service(json.dumps({"error": "boom", "inconclusive": "x"}))
     assert not n.no_service(_result())
+
+
+def test_purple_only_run_says_the_share_is_purple():
+    d = {"on_target_pct": 89, "tl_on_target_pct": 82, "late_over_2min_pct": 0.9, "purple_in_service": True,
+         "routes": {"Purple Line \u2014 Fontaine Service": {}, "Purple Line \u2014 Scott Stadium & Fontaine Service": {}}}
+    text = n.fallback_summary(json.dumps(d))
+    assert "(all Purple Line)" in text and "not counting" not in text
