@@ -1026,3 +1026,22 @@ def test_a_late_bus_that_waits_for_its_time_is_back_on_schedule():
     assert bus_eta.timestop_departure_lateness(nearest_fn, "57", "HER", "[09]", dep, 300, 27 * m) == 40
     # Without the wait it is the same late bus: matched on its own clock (13:30), 41 min late.
     assert bus_eta.timestop_departure_lateness(nearest_fn, "57", "HER", "[09]", dep, 30, 27 * m) == dep - visits[0]
+
+
+def test_pullout_hidden_until_first_stop():
+    from bus_eta import pullout_hidden, PULLOUT_REJOIN_GAP_S
+    # After a restart (not primed) a bus already on the route is in service.
+    state, hide = pullout_hidden(None, None, 1000.0, primed=False)
+    assert not hide
+    # Primed: a bus newly on the route is hidden until it reaches a stop, then stays shown.
+    state, hide = pullout_hidden(None, None, 1000.0, primed=True)
+    assert hide
+    state, hide = pullout_hidden(state, None, 1060.0, primed=True)
+    assert hide
+    state, hide = pullout_hidden(state, "200", 1120.0, primed=True)
+    assert not hide
+    state, hide = pullout_hidden(state, None, 1180.0, primed=True)
+    assert not hide
+    # Gone from the route long enough, then back: a new pull-out.
+    state, hide = pullout_hidden(state, None, 1180.0 + PULLOUT_REJOIN_GAP_S + 1, primed=True)
+    assert hide

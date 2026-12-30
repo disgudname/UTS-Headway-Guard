@@ -331,6 +331,24 @@ def out_of_service_phase(line: Line, vehicle_s_pos: float, plan: Optional[OosPla
     return "run" if 0.0 < past <= span + OOS_CUTOFF_TOL_M else "outside"
 
 
+# A bus that has just pulled onto a dwell-mode route (Purple) gets no times until it reaches a stop: it is
+# working its way into the staging pattern (sits off route, waits at the first staging stop for its slot), so its
+# first-lap times read as if it were already running. Replayed over 86 Purple logs 2026-12-16..12-30
+# (scripts/eta_replay_purple2.py): those predictions were 62% on target against 86% for the rest, and 48% had the
+# bus come more than 2 min after the time shown. Every block that pulls out mid-day does it ([17], [19], [24], ...).
+PULLOUT_REJOIN_GAP_S = 600.0  # off the route this long, then back = a new pull-out
+
+
+def pullout_hidden(prev, at_stop_id, now: float, primed: bool):
+    """(new state, hide?) for one bus on one route. prev is (joined, reached_stop, last_seen) or None. Before
+    `primed` (the first pass after a restart) every bus counts as already in service."""
+    if prev is None or now - prev[2] > PULLOUT_REJOIN_GAP_S:
+        reached = (not primed) or at_stop_id is not None
+        return (now, reached, now), not reached
+    reached = prev[1] or at_stop_id is not None
+    return (prev[0], reached, now), not reached
+
+
 def out_of_service_finished(phase: str, run_seen: bool, when: float, leave_epoch: float) -> bool:
     """A bus that was seen on its last-run stretch and is now outside it has passed its cut-off; a bus never seen there
     is treated the same once OOS_DONE_AFTER_S has passed since its scheduled last departure. Such a bus serves no more

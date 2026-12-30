@@ -18616,6 +18616,11 @@ def _bus_eta_note_timestop_departure(vid: str, route_id: str, block_id: Optional
     _bus_eta_block_lateness[vid] = (block_id, late, departed)
 
 
+# vid -> (joined, reached a stop, last seen) for buses on dwell-mode routes: bus_eta.pullout_hidden.
+_bus_eta_join: Dict[str, Tuple[float, bool, float]] = {}
+_bus_eta_join_primed = False
+
+
 def _bus_eta_stop_zone_elapsed(key: str, stop_id: Optional[str], now_ts: float) -> float:
     """Record where a bus is sitting now; seconds it has been sitting there (0 if not at a stop)."""
     prev = _bus_eta_stop_zone.get(key)
@@ -18705,6 +18710,10 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
     # Dwell-mode (Purple) buses first: where each is sitting, its dwell function, and, for a bus staged at
     # Lower JPA / Lane, when the bus ahead releases it (purple_release.py).
     dwell_mode_ctx: Dict[Tuple[str, str], Tuple[Any, Any]] = {}  # (route, vid) -> (hop fn, dwell fn)
+    pulling_out: set = set()  # (route, vid) just pulled onto a dwell-mode route, no stop reached yet: no times
+    global _bus_eta_join_primed
+    for join_key in [k for k, j in _bus_eta_join.items() if when_ts - j[2] > 3600]:
+        del _bus_eta_join[join_key]
     if dwell_mode_route_ids and drive_model is not None and dwell_model is not None:
         release_buses = []
         for route_id_int, vehs in vehicles_by_route.items():
@@ -18715,6 +18724,11 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
             for vid, veh in vehs.items():
                 at_stop = bus_eta.stop_zone_at(line, veh.lat, veh.lon)
                 elapsed = _bus_eta_stop_zone_elapsed(f"{vid}|{route_id}", at_stop, when_ts)
+                join_key = str(vid)  # by bus, not route: a bus switching Purple patterns (72 -> 74) is still in service
+                _bus_eta_join[join_key], hide = bus_eta.pullout_hidden(
+                    _bus_eta_join.get(join_key), at_stop, when_ts, _bus_eta_join_primed)
+                if hide:
+                    pulling_out.add((route_id, str(vid)))
                 veh_dwell = bus_eta.elapsed_dwell_fn(dwell_model.lookup, at_stop, elapsed, when_ts)
                 dwell_mode_ctx[(route_id, str(vid))] = (drive_model.lookup, veh_dwell)
                 ema = veh.ema_mps if veh.ema_mps < MAX_SPEED_CEIL else bus_eta.TYPICAL_BUS_SPEED_MPS
@@ -18753,6 +18767,9 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
                     stop_id, leave_epoch = gaps[b.vid]
                     dwell_mode_ctx[(route_id, b.vid)] = (hop, bus_eta.held_until_dwell_fn(dwell, stop_id, leave_epoch, when_ts))
 
+    if dwell_mode_route_ids and drive_model is not None and dwell_model is not None:
+        _bus_eta_join_primed = True  # from now on a bus newly on a dwell-mode route is a pull-out
+
     # "{route_id}|{stop_id}" -> {"RouteId", "RouteStopId", "StopDescription", "Times": [...]}
     out: Dict[str, Dict[str, Any]] = {}
     for route_id_int, vehs in vehicles_by_route.items():
@@ -18775,6 +18792,8 @@ async def _compute_bus_eta_arrivals() -> Dict[str, Any]:
             ema_mps = veh.ema_mps
             if ema_mps >= MAX_SPEED_CEIL:
                 ema_mps = bus_eta.TYPICAL_BUS_SPEED_MPS
+            if (route_id, str(vid)) in pulling_out:
+                continue  # just pulled onto Purple, not at a stop yet (bus_eta.pullout_hidden)
             if block_id and uts_blocks.is_loaded() and uts_blocks.block_mismatches_route(block_id, route_id):
                 continue  # e.g. Night Pilot [03] on a bus still listed on Orange 55: not serving this route
             handed_over = _oos_handover.get(str(vid))
